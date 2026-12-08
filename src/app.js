@@ -1,6 +1,6 @@
 import ABCJS from 'abcjs';
 import { EXAMPLE_SONGS } from './songs.js';
-import { parseSong, makeSequence, locate, lineSyllables, groupWords, KEY_NAMES } from './song.js';
+import { parseSong, cleanAbc, makeSequence, locate, lineSyllables, groupWords, KEY_NAMES } from './song.js';
 import { Follower } from './follower.js';
 import { AudioInput } from './audio.js';
 import { renderPerformance } from './perf.js';
@@ -808,7 +808,7 @@ function Editor(id) {
     check.innerHTML = ''; lyricsPrev.innerHTML = '';
     let song;
     try { song = parseSong(ta.value); } catch (e) { check.append(h('div', { class: 'msg err' }, '⚠️ ' + e.message)); notation.innerHTML = ''; return null; }
-    try { ABCJS.renderAbc(notation, ta.value, { responsive: 'resize', add_classes: true, staffwidth: 700 }); } catch (e) { }
+    try { ABCJS.renderAbc(notation, cleanAbc(ta.value), { responsive: 'resize', add_classes: true, staffwidth: 700 }); } catch (e) { }
     const probs = [];
     for (let v = 0; v < song.verses; v++) {
       const missing = song.lines.filter((l, li) => !lineSyllables(song, li, v).length).length;
@@ -919,7 +919,7 @@ function Editor(id) {
       const song = preview();
       if (!song) { toast('Bitte zuerst die Fehler in den Noten beheben.'); return; }
       if (oldRef) store.del('ref.' + sid);
-      saveSong({ id: sid, icon: icon.value.trim() || '🎵', abc: ta.value });
+      saveSong({ id: sid, icon: icon.value.trim() || '🎵', abc: cleanAbc(ta.value) });
     }
     toast('Gespeichert ✔');
     mount(Library());

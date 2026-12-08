@@ -63,7 +63,7 @@ export function extractAbc(text) {
   const m = /```(?:abc)?\s*\n([\s\S]*?)```/.exec(text);
   const abc = (m ? m[1] : text).trim();
   if (!/^X:/m.test(abc) || !/^K:/m.test(abc)) throw new Error('Die Antwort enthielt keine gültigen Noten.');
-  return abc + '\n';
+  return abc.split('\n').filter(l => l.trim()).join('\n') + '\n';
 }
 
 export async function importWithClaude(files, apiKey, onStatus, opts = {}) {

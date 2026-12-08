@@ -27,7 +27,13 @@ export function parseChord(name) {
   return { name, root, pcs: iv.map(i => (root + i) % 12), ext: ext.map(i => (root + i) % 12) };
 }
 
+// Leerzeilen (bzw. Zeilen nur mit Leerzeichen) entfernen: in ABC beenden sie sonst das Lied
+export function cleanAbc(abc) {
+  return String(abc || '').replace(/\r\n?/g, '\n').split('\n').filter(l => l.trim()).join('\n') + '\n';
+}
+
 export function parseSong(abc) {
+  abc = cleanAbc(abc);
   const tunes = ABCJS.parseOnly(abc);
   if (!tunes.length || !tunes[0].lines.length) throw new Error('Keine Noten gefunden');
   const tune = tunes[0];

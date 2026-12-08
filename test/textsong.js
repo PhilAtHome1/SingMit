@@ -26,3 +26,9 @@ assert.equal(extractLyrics('Gern!\n```\nT: X\nHallo\n```'), 'T: X\nHallo\n');
 console.log('textsong: ok');
 import { EXAMPLE_SONGS } from '../src/songs.js';
 for (const ex of EXAMPLE_SONGS.filter(e => e.type === 'text')) { const t = parseTextSong(ex.text, ex.title); console.log(`✔ ${t.title} (nur Text, ${t.lines.length} Zeilen, ${t.blocks.length} Teile)`); }
+// Noten-Lied mit Leerzeilen (auch zwischen Noten und Text) wird vollständig gelesen
+import { parseSong } from '../src/song.js';
+const withBlanks = parseSong(`X:1\nT:Leer\n\nM:4/4\nL:1/4\nK:C\n\n"C"C D E F | G4 |\n\nw: Eins zwei drei vier fünf\n   \n"G"G F E D | C4 |]\nw: sechs sie-ben acht neun\n\n`);
+assert.equal(withBlanks.lines.length, 2);
+assert.equal(lineSyllables(withBlanks, 1, 0).length, 5);
+console.log('Leerzeilen in Noten: ok');
