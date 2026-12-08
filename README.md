@@ -35,6 +35,12 @@ schon vorgeladen.
 - Oben links zeigt **🎶 2/5**, wo man in der Playlist ist – antippen, um direkt zu einem anderen Lied zu springen.
 - Playlists werden beim „Liederbuch sichern“ mitgespeichert.
 
+## 🔍 Versteckte Sing-Monster
+
+In SingMit verstecken sich vier kleine, selbst gezeichnete Sing-Monster (Mümmel, Flocki, Zirpi und Glöckli).
+Wer eines antippt, hört einen Spruch – unter ⚙️ Einstellungen steht, wie viele schon gefunden wurden.
+Im Lied schaut ein Monster unten links über die Steuerleiste und tanzt, wenn das Lied geschafft ist.
+
 ## Neue Lieder hinzufügen
 
 „➕ Lied hinzufügen“ → Notenblatt als **PDF oder Foto** wählen. Zwei Wege:

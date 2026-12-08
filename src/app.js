@@ -5,6 +5,7 @@ import { Follower } from './follower.js';
 import { AudioInput } from './audio.js';
 import { renderPerformance } from './perf.js';
 import { importWithClaude, IMPORT_PROMPT, extractAbc } from './importer.js';
+import { critter, critterFor, foundCritters, CRITTER_IDS } from './critters.js';
 
 // ---------- Speicher (nur lokal auf diesem Gerät) ----------
 const store = {
@@ -76,36 +77,56 @@ function sheet(title, body, onClose) {
 // ======================================================================
 // Bibliothek
 // ======================================================================
+const ACCENTS = ['#ffb347', '#8fd3ff', '#7ee08a', '#b48cff', '#ff8fb1', '#ffd23f', '#5ee6c4', '#ff9f80'];
+const accentFor = key => { let x = 0; for (const ch of String(key)) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return ACCENTS[x % ACCENTS.length]; };
+
 function Library() {
   const el = h('div', { class: 'lib' });
   const songs = allSongs();
+  const playlists = getPlaylists();
+  const search = h('input', { type: 'search', class: 'search', placeholder: '🔍 Lied suchen …', oninput: () => filter() });
+  const songGrid = h('div', { class: 'grid' });
+  const empty = h('p', { class: 'empty hidden' }, 'Kein Lied gefunden.');
+  const cards = songs.map(s => {
+    let meta = [];
+    try { const p = parseSong(s.abc); meta = [`${p.verses} ${p.verses > 1 ? 'Strophen' : 'Strophe'}`, `${p.lines.length} Zeilen`]; } catch (e) { meta = ['⚠️ Fehler in den Noten']; }
+    const card = h('div', { class: 'card', style: `--accent:${accentFor(s.id)}`, role: 'button', tabindex: 0, onclick: () => mount(Player(s.id)), onkeydown: e => { if (e.key === 'Enter') mount(Player(s.id)); } },
+      h('div', { class: 'tile' }, s.icon || '🎵'),
+      h('div', { class: 'body' },
+        h('div', { class: 't' }, s.title),
+        h('div', { class: 'badges' }, meta.map(m => h('span', { class: 'badge' }, m)))),
+      h('button', { class: 'edit', title: 'Bearbeiten', 'aria-label': 'Bearbeiten', onclick: e => { e.stopPropagation(); mount(Editor(s.id)); } }, '✎'));
+    card.dataset.q = s.title.toLowerCase();
+    return card;
+  });
+  // Mümmel versteckt sich hinter einer Liedkarte
+  if (cards.length) cards[Math.min(1, cards.length - 1)].append(critter('muemmel', 'peek-card'));
+  songGrid.append(...cards);
+  function filter() {
+    const q = search.value.trim().toLowerCase();
+    let n = 0;
+    cards.forEach(c => { const ok = !q || c.dataset.q.includes(q); c.classList.toggle('hidden', !ok); if (ok) n++; });
+    empty.classList.toggle('hidden', n > 0);
+  }
   el.append(
-    h('header', {},
-      h('h1', {}, '🎤 Sing', h('span', {}, 'Mit')),
-      h('button', { class: 'pill', onclick: () => GlobalSettings() }, '⚙️ Einstellungen')),
-    h('h2', { class: 'section' }, '🎶 Playlists'),
-    h('div', { class: 'grid' },
-      getPlaylists().map(pl => {
-        const valid = pl.ids.filter(i => getSong(i));
-        return h('button', { class: 'card pl', onclick: () => startPlaylist(pl) },
-          h('div', { class: 'ico' }, '🎶'),
-          h('div', { class: 't' }, pl.name),
-          h('div', { class: 'm' }, valid.length ? valid.map(i => getSong(i).icon || '🎵').join(' ') + ` · ${valid.length} Lieder` : 'leer'),
-          h('span', { class: 'edit', title: 'Bearbeiten', onclick: e => { e.stopPropagation(); PlaylistEditor(pl.id); } }, '✏️'));
-      }),
-      h('button', { class: 'card add small', onclick: () => PlaylistEditor(null) }, h('div', { class: 'ico' }, '➕'), h('div', { class: 't' }, 'Neue Playlist'), h('div', { class: 'm' }, 'mehrere Lieder hintereinander'))),
-    h('h2', { class: 'section' }, '🎵 Lieder'),
-    h('div', { class: 'grid' },
-      songs.map(s => {
-        let info = '';
-        try { const p = parseSong(s.abc); info = `${p.verses} Strophe${p.verses > 1 ? 'n' : ''} · ${p.lines.length} Zeilen`; } catch (e) { info = '⚠️ Fehler in den Noten'; }
-        return h('button', { class: 'card', onclick: () => mount(Player(s.id)) },
-          h('div', { class: 'ico' }, s.icon || '🎵'),
-          h('div', { class: 't' }, s.title),
-          h('div', { class: 'm' }, info),
-          h('span', { class: 'edit', title: 'Bearbeiten', onclick: e => { e.stopPropagation(); mount(Editor(s.id)); } }, '✏️'));
-      }),
-      h('button', { class: 'card add', onclick: () => mount(Editor(null)) }, h('div', { class: 'ico' }, '➕'), h('div', { class: 't' }, 'Lied hinzufügen'), h('div', { class: 'm' }, 'aus PDF, Foto oder Text'))));
+    h('header', { class: 'lib-head' },
+      h('div', { class: 'logo' }, h('div', { class: 'logo-mark' }, '♪'), h('div', {}, h('h1', {}, 'Sing', h('span', {}, 'Mit')), h('div', { class: 'tagline' }, 'Was singen wir heute?'))),
+      h('button', { class: 'icon-btn', title: 'Einstellungen', 'aria-label': 'Einstellungen', onclick: () => GlobalSettings() }, '⚙️')),
+    h('section', { class: 'sec' },
+      h('div', { class: 'sec-head' }, h('h2', {}, '🎶 Playlists'), h('button', { class: 'pill small', onclick: () => PlaylistEditor(null) }, '＋ Neue Playlist'), critter('gloeckli', 'peek-head')),
+      playlists.length
+        ? h('div', { class: 'pl-row' }, playlists.map(pl => {
+          const valid = pl.ids.filter(i => getSong(i));
+          return h('div', { class: 'pl-card', role: 'button', tabindex: 0, onclick: () => startPlaylist(pl) },
+            h('div', { class: 'play' }, '▶'),
+            h('div', { class: 'body' }, h('div', { class: 't' }, pl.name), h('div', { class: 'm' }, valid.length ? `${valid.length} Lieder · ` + valid.map(i => getSong(i).icon || '🎵').join(' ') : 'noch leer')),
+            h('button', { class: 'edit', title: 'Bearbeiten', 'aria-label': 'Bearbeiten', onclick: e => { e.stopPropagation(); PlaylistEditor(pl.id); } }, '✎'));
+        }))
+        : h('p', { class: 'hint' }, 'Mit einer Playlist singt ihr mehrere Lieder hintereinander – ein Klick, und es geht zum nächsten Lied.')),
+    h('section', { class: 'sec' },
+      h('div', { class: 'sec-head' }, h('h2', {}, '🎵 Lieder ', h('span', { class: 'count' }, songs.length)), songs.length > 6 ? search : null, h('button', { class: 'pill small', onclick: () => mount(Editor(null)) }, '＋ Lied hinzufügen')),
+      songGrid, empty),
+    critter('flocki', 'peek-corner'));
   return { el };
 }
 
@@ -187,6 +208,8 @@ function GlobalSettings() {
     h('p', {}, 'Mit einem eigenen Claude-API-Schlüssel kann SingMit Notenblätter (PDF/Foto) selbst abschreiben. Kosten: wenige Cent pro Lied. Es werden nur die Notenblätter gesendet – nie Ton oder Daten von Kindern. Ohne Schlüssel geht es kostenlos über claude.ai (siehe „Lied hinzufügen“).'),
     key,
     h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'pill primary', onclick: () => { settings.apiKey = key.value.trim(); saveSettings(); toast('Gespeichert ✔'); } }, 'Schlüssel speichern')),
+    h('h3', {}, '🔍 Versteckte Sing-Monster'),
+    h('p', {}, `In SingMit verstecken sich ${CRITTER_IDS.length} kleine Sing-Monster. Gefunden: ${foundCritters().length} von ${CRITTER_IDS.length}. Tipp: Antippen!`),
     h('h3', {}, 'So funktioniert es'),
     h('ul', {},
       h('li', {}, 'Lied antippen → ▶ drücken. Das iPad hört über das Mikrofon zu.'),
@@ -233,28 +256,32 @@ function Player(id, pl = null) {
   const nextSong = () => { if (nextEntry) goSong(pl.index + 1); };
   const plBtn = pl ? h('button', { class: 'plchip', onclick: () => openPlaylist() }, `🎶 ${pl.index + 1}/${pl.ids.length}`) : null;
   const btnSong = nextEntry ? h('button', { class: 'pill next-song', title: 'Nächstes Lied', onclick: e => { e.stopPropagation(); nextSong(); } }, `⏭ ${nextEntry.icon || '🎵'} ${nextEntry.title}`) : null;
-  const keyInfo = h('span', {});
+  const keyInfo = h('span', { class: 'key-badge hidden' });
   const topbar = h('div', { class: 'topbar' },
-    h('button', { onclick: () => { stop(); mount(Library()); } }, '‹ Lieder'), plBtn, title, keyInfo,
-    h('button', { onclick: () => openLines() }, '☰ Zeilen'),
-    h('button', { onclick: () => openSettings() }, '⚙️'),
-    (document.fullscreenEnabled || document.webkitFullscreenEnabled) ? h('button', { onclick: toggleFs }, '⛶') : null);
+    h('button', { class: 'back', onclick: () => { stop(); mount(Library()); } }, '‹ Lieder'), plBtn, title, keyInfo,
+    h('button', { class: 'icon-btn', title: 'Zeilen – direkt springen', onclick: () => openLines() }, '☰'),
+    h('button', { class: 'icon-btn', title: 'Lied-Einstellungen', onclick: () => openSettings() }, '⚙️'),
+    (document.fullscreenEnabled || document.webkitFullscreenEnabled) ? h('button', { class: 'icon-btn', title: 'Vollbild', onclick: toggleFs }, '⛶') : null);
+  const progFill = h('div', { class: 'fill' });
+  const progress = h('div', { class: 'progress' }, progFill);
   const verseTag = h('div', { class: 'verse-tag' });
   const statusTag = h('div', { class: 'status-tag' });
   const prevL = h('div', { class: 'line prev' }), curL = h('div', { class: 'line cur' }), nextL = h('div', { class: 'line next' });
   const msg = h('div', { class: 'big-msg hidden' });
   const ball = h('div', { class: 'ball hidden' });
-  const stage = h('div', { class: 'stage', onclick: () => controls.classList.remove('min') }, verseTag, statusTag, msg, prevL, curL, nextL, ball);
-  const btnPrev = h('button', { class: 'c', title: 'Zeile zurück', onclick: () => stepLine(-1) }, '⏪');
-  const btnNext = h('button', { class: 'c', title: 'Zeile vor', onclick: () => stepLine(1) }, '⏩');
-  const btnMain = h('button', { class: 'c main', onclick: () => mainAction() }, '▶');
-  const btnStop = h('button', { class: 'c', title: 'Stopp', onclick: () => stop() }, '⏹');
+  const buddy = critter(critterFor(id), 'peek-stage');
+  const stage = h('div', { class: 'stage', onclick: () => controls.classList.remove('min') }, verseTag, statusTag, msg, prevL, curL, nextL, ball, buddy);
+  const btnPrev = h('button', { class: 'c', title: 'Zeile zurück', onclick: () => stepLine(-1) }, h('span', { class: 'i' }, '⏪'), h('span', { class: 'l' }, 'Zeile'));
+  const btnNext = h('button', { class: 'c', title: 'Zeile vor', onclick: () => stepLine(1) }, h('span', { class: 'i' }, '⏩'), h('span', { class: 'l' }, 'Zeile'));
+  const btnMainI = h('span', { class: 'i' }, '▶'), btnMainL = h('span', { class: 'l' }, 'Start');
+  const btnMain = h('button', { class: 'c main', onclick: () => mainAction() }, btnMainI, btnMainL);
+  const btnStop = h('button', { class: 'c', title: 'Stopp', onclick: () => stop() }, h('span', { class: 'i' }, '⏹'), h('span', { class: 'l' }, 'Stopp'));
   const btnEinsatz = h('button', { class: 'einsatz hidden', onclick: () => einsatz() }, '🎤 Einsatz!');
   const btnDemo = h('button', { class: 'pill', onclick: () => startDemo() }, '🎧 Demo');
-  const btnHide = h('button', { class: 'c', title: 'Steuerung ausblenden', onclick: e => { e.stopPropagation(); controls.classList.add('min'); } }, '👁');
+  const btnHide = h('button', { class: 'c', title: 'Steuerung ausblenden', onclick: e => { e.stopPropagation(); controls.classList.add('min'); } }, h('span', { class: 'i' }, '👁'), h('span', { class: 'l' }, 'Ausblenden'));
   const info = h('div', { class: 'info' });
   const controls = h('div', { class: 'controls' }, info, h('div', { class: 'spacer' }), btnStop, btnPrev, btnMain, btnEinsatz, btnNext, h('div', { class: 'spacer' }), btnSong, btnDemo, btnHide);
-  el.append(topbar, stage, controls);
+  el.append(topbar, progress, stage, controls);
 
   // ---------- Darstellung ----------
   function lineHtml(g, withSpans) {
@@ -276,7 +303,7 @@ function Player(id, pl = null) {
       nextL.innerHTML = lineHtml(g + 1, false);
       fit(curL); fit(nextL); fit(prevL);
       const v = seq.lineStarts[g].verse;
-      verseTag.textContent = song.verses > 1 ? `Strophe ${v + 1}` : '';
+      verseTag.innerHTML = seq.order.length > 1 ? seq.order.map((vv, k) => `<span class="vchip${k === loc.pass ? ' on' : k < loc.pass ? ' done' : ''}">${k === loc.pass ? 'Strophe ' : ''}${vv + 1}</span>`).join('') : '';
     }
     const highlight = state === 'run' || state === 'done' || (state === 'idle' && disp > startPos + 0.01);
     const noteIdx = highlight ? loc.noteIdx : -1;
@@ -310,7 +337,8 @@ function Player(id, pl = null) {
   function setMsg(html) { msg.innerHTML = html || ''; msg.classList.toggle('hidden', !html); }
 
   function updateUi() {
-    btnMain.textContent = state === 'idle' || state === 'done' ? '▶' : '⏸';
+    const playing = !(state === 'idle' || state === 'done');
+    btnMainI.textContent = playing ? '⏸' : '▶'; btnMainL.textContent = playing ? 'Pause' : 'Start';
     btnMain.classList.toggle('hidden', state === 'prelude');
     btnEinsatz.classList.toggle('hidden', state !== 'prelude' || !!demo);
     btnDemo.classList.toggle('hidden', state !== 'idle' && state !== 'done');
@@ -321,12 +349,13 @@ function Player(id, pl = null) {
   }
 
   function statusUpdate() {
-    if (prefs.mode !== 'listen' || state === 'idle' || state === 'done') { statusTag.innerHTML = ''; keyInfo.textContent = ''; return; }
+    if (prefs.mode !== 'listen' || state === 'idle' || state === 'done') { statusTag.innerHTML = ''; keyInfo.classList.add('hidden'); return; }
     const lvl = audio.level || 0;
     let cls = 'bad', txt = 'zu leise';
     if (follower && !follower.silent) { cls = state === 'run' ? (follower.confidence > 0.6 ? 'ok' : 'mid') : 'ok'; txt = state === 'run' ? '' : 'hört zu'; }
     if (lvl < 1e-4) txt = 'kein Ton';
     statusTag.innerHTML = `<span class="dot live ${cls}"></span>${txt}`;
+    keyInfo.classList.toggle('hidden', !follower);
     if (follower) keyInfo.textContent = (prefs.keyFix != null ? '🔒 ' : '🎸 ') + keyName(song.keyRoot, follower.keyT);
   }
 
@@ -337,6 +366,7 @@ function Player(id, pl = null) {
   }
 
   async function start() {
+    buddy.classList.remove('party');
     if (state === 'done') { disp = startPos = 0; rendered = null; }
     disp = startPos;
     if (prefs.mode === 'listen') {
@@ -392,6 +422,7 @@ function Player(id, pl = null) {
     else setMsg('🎉 Super gesungen!');
     prevL.innerHTML = curL.innerHTML = nextL.innerHTML = ''; ball.classList.add('hidden'); verseTag.textContent = '';
     rendered = -1;
+    buddy.classList.add('party');
     updateUi(); unlockScreen();
   }
 
@@ -460,6 +491,7 @@ function Player(id, pl = null) {
       if (disp >= seq.total - 0.02) { if (!demo || prefs.mode !== 'listen') finish(); else disp = seq.total - 0.02; }
     }
     if (state !== 'done' && state !== 'countin') render();
+    progFill.style.width = (state === 'done' ? 100 : Math.max(0, Math.min(100, 100 * disp / seq.total))) + '%';
     statusUpdate();
     raf = requestAnimationFrame(tick);
   }
@@ -617,7 +649,7 @@ function Editor(id) {
     h('div', { class: 'ed-cols' },
       h('div', {}, h('div', { class: 'box' }, h('h3', {}, 'Noten & Text (ABC-Notation)'), ta,
         h('p', { style: 'color:var(--muted);font-size:14px' }, 'Jede Notenzeile ist eine Karaoke-Zeile. Darunter steht pro Strophe eine Zeile „w:“ mit den Silben (Sil-ben mit Bin-de-strich). Akkorde für die Gitarre in Anführungszeichen, z.B. "G7".'))),
-      h('div', {}, h('div', { class: 'box' }, h('h3', {}, 'Prüfung'), check),
+      h('div', {}, h('div', { class: 'box has-peek' }, critter('zirpi', 'peek-box'), h('h3', {}, 'Prüfung'), check),
         h('div', { class: 'box' }, h('h3', {}, 'Noten'), notation),
         h('div', { class: 'box' }, h('h3', {}, 'Text je Strophe'), lyricsPrev))));
 
