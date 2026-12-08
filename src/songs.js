@@ -124,4 +124,56 @@ und die Kraft und die Herrlichkeit
 in Ewigkeit.
 Amen.
 `},
+  {
+    id: 'bsp-stillenacht', icon: '🌟', builtin: true,
+    abc: `X:6
+T:Stille Nacht, heilige Nacht
+M:6/8
+L:1/8
+Q:3/8=50
+K:C
+"C"G>A G E3 | G>A G E3 |
+w: Stil-_ le Nacht, hei-li-ge Nacht,
+w: Stil-_ le Nacht, hei-li-ge Nacht,
+w: Stil-_ le Nacht, hei-li-ge Nacht,
+"G7"d2 d B3 | "C"c2 c G3 |
+w: al-les schläft, ein-sam wacht
+w: Hir-ten erst kund-ge-macht
+w: Got-tes Sohn, o wie lacht
+"F"A2 A c>B A | "C"G>A G E3 |
+w: nur das trau-te hoch-hei-li-ge Paar.
+w: durch der En-gel Hal-le-_ lu-ja,
+w: Lieb aus dei-nem gött-li-_ chen Mund,
+"F"A2 A c>B A | "C"G>A G E3 |
+w: Hol-der Kna-be im lo-cki-gen Haar,
+w: tönt es laut_ von fern_ und nah:
+w: da uns schlägt die ret-ten-_ de Stund.
+"G7"d2 d f>d B | "C"c3
+w: schlaf in himm-li-scher Ruh,
+w: Christ, der Ret-ter, ist da!
+w: Christ, in dei-ner Ge-burt!
+e3 | c>G E "G7"G>F D | "C"C6 |]
+w: schlaf in himm-li-scher_ _ Ruh.
+w: Christ, der Ret-ter, ist_ _ da!
+w: Christ, in dei-ner Ge-_ _ burt!
+`},
+  {
+    // Melodie (O sanctissima) noch ohne Noten – Weitertippen oder einmal Einlernen
+    id: 'bsp-odufroehliche', icon: '🎄', builtin: true, type: 'text', title: 'O du fröhliche',
+    text: `O du fröhliche, o du selige,
+gnadenbringende Weihnachtszeit!
+Welt ging verloren, Christ ist geboren:
+Freue, freue dich, o Christenheit!
+
+O du fröhliche, o du selige,
+gnadenbringende Weihnachtszeit!
+Christ ist erschienen, uns zu versühnen:
+Freue, freue dich, o Christenheit!
+
+O du fröhliche, o du selige,
+gnadenbringende Weihnachtszeit!
+Himmlische Heere jauchzen dir Ehre:
+Freue, freue dich, o Christenheit!
+`},
 ];
+
