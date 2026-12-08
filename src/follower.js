@@ -5,17 +5,21 @@ import { centerNorm } from './chroma.js';
 function gauss() { let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 
 export class Follower {
+  // Vorlage: entweder aus Noten (song) oder aus einer eingelernten Aufführung (opts.model)
   constructor(song, seq, opts = {}) {
-    this.song = song;
-    this.seq = seq;
-    this.bpm = opts.bpm || song.bpm;
+    let m = opts.model;
+    if (!m) {
+      const { n, tpl } = buildTemplates(song);
+      m = { tpl, nCells: n, cell: CELL, songLen: song.total, total: seq.total, lineStarts: seq.lineStarts, profile: song.profile, bpm: opts.bpm || song.bpm };
+    }
+    this.songLen = m.songLen; this.total = m.total; this.lineStarts = m.lineStarts; this.profile = m.profile; this.cell = m.cell;
+    this.bpm = m.bpm;
     this.fixedT = opts.fixedT ?? null; // Transposition fest vorgegeben (Halbtöne) oder null = automatisch
     this.preferT = opts.preferT ?? null; // zuletzt erkannte Transposition (Vorwissen)
     this.beta = opts.beta || +(globalThis.process?.env?.BETA || 4);
     this.N = opts.particles || 1800;
-    const { n, tpl } = buildTemplates(song);
-    this.nCells = n; this.tpl = tpl;
-    this.R = new Float32Array(12 * n); // Korrelation je Transposition und Zelle
+    this.nCells = m.nCells; this.tpl = m.tpl;
+    this.R = new Float32Array(12 * m.nCells); // Korrelation je Transposition und Zelle
     this.pos = new Float64Array(this.N);
     this.tf = new Float64Array(this.N);
     this.T = new Int8Array(this.N);
@@ -40,7 +44,7 @@ export class Follower {
     const prior = new Float64Array(12);
     if (this.fixedT != null) { prior[((this.fixedT % 12) + 12) % 12] = 1; return { prior, best: this.fixedT }; }
     const acc = this.preFrames > 10 ? centerNorm(this.preAcc) : null;
-    const prof = centerNorm(this.song.profile);
+    const prof = centerNorm(this.profile);
     let best = this.preferT ?? 0, bestS = -9;
     for (let T = 0; T < 12; T++) {
       let s = 0;
@@ -95,10 +99,10 @@ export class Follower {
     if (!this.started) { this.listenPrelude(chroma, rms); return; }
     this._trackFloor(rms);
     if (this.silent) return; // Pause: nichts bewegen
-    const N = this.N, total = this.seq.total, songLen = this.song.total;
+    const N = this.N, total = this.total, songLen = this.songLen;
     const adv = dt * this.bpm / 60;
     // Vorhersage
-    const lineStarts = this.seq.lineStarts;
+    const lineStarts = this.lineStarts;
     let cur = 0; while (cur < lineStarts.length - 1 && lineStarts[cur + 1].pos <= this.estimate) cur++;
     const near = [cur, cur + 1].filter(k => k >= 0 && k < lineStarts.length).map(k => lineStarts[k].pos);
     for (let i = 0; i < N; i++) {
@@ -129,7 +133,7 @@ export class Follower {
     let sum = 0;
     for (let i = 0; i < N; i++) {
       const local = this.pos[i] % songLen;
-      const c = Math.min(nC - 1, Math.round(local / CELL));
+      const c = Math.min(nC - 1, Math.round(local / this.cell));
       const T = Ts ? Ts[0] : this.T[i];
       const like = Math.exp(this.beta * R[T * nC + c]);
       this.w[i] *= like;
@@ -157,7 +161,7 @@ export class Follower {
 
   _estimate() {
     // Modus: Histogramm in Halb-Beat-Fächern, geglättet
-    const N = this.N, bins = Math.ceil(this.seq.total / 0.5) + 2;
+    const N = this.N, bins = Math.ceil(this.total / 0.5) + 2;
     const h = new Float64Array(bins);
     for (let i = 0; i < N; i++) h[Math.min(bins - 1, Math.max(0, Math.floor(this.pos[i] / 0.5)))] += this.w[i];
     let best = 0, bestV = -1;

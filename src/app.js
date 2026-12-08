@@ -4,7 +4,8 @@ import { parseSong, makeSequence, locate, lineSyllables, groupWords, KEY_NAMES }
 import { Follower } from './follower.js';
 import { AudioInput } from './audio.js';
 import { renderPerformance } from './perf.js';
-import { importWithClaude, IMPORT_PROMPT, extractAbc } from './importer.js';
+import { importWithClaude, IMPORT_PROMPT, extractAbc, LYRICS_PROMPT, extractLyrics } from './importer.js';
+import { parseTextSong, RefRecorder, refModel, refToPos, posToRef } from './textsong.js';
 import { critter, critterFor, foundCritters, CRITTER_IDS } from './critters.js';
 
 // ---------- Speicher (nur lokal auf diesem Gerät) ----------
@@ -28,14 +29,20 @@ function allSongs() {
   const byId = new Map(user.map(s => [s.id, s]));
   const list = EXAMPLE_SONGS.filter(s => !hidden.includes(s.id)).map(s => byId.get(s.id) ? { ...byId.get(s.id), builtin: true } : s);
   for (const s of user) if (!EXAMPLE_SONGS.some(e => e.id === s.id)) list.push(s);
-  return list.map(s => { let title = s.title; try { title = /^T:(.*)$/m.exec(s.abc)[1].trim(); } catch (e) { } return { ...s, title }; });
+  return list.map(s => { if (s.type === 'text') return { ...s }; let title = s.title; try { title = /^T:(.*)$/m.exec(s.abc)[1].trim(); } catch (e) { } return { ...s, title }; });
 }
 function getSong(id) { return allSongs().find(s => s.id === id); }
 function saveSong(entry) {
   const list = userSongs().filter(s => s.id !== entry.id);
-  list.push({ id: entry.id, icon: entry.icon, abc: entry.abc, updated: Date.now() });
+  const e = { id: entry.id, icon: entry.icon, updated: Date.now() };
+  if (entry.type === 'text') Object.assign(e, { type: 'text', title: entry.title, text: entry.text }); else e.abc = entry.abc;
+  list.push(e);
   store.set('songs', list);
 }
+// Lied-Modell laden: mit Noten (ABC) oder nur Text
+function loadModel(entry) { return entry.type === 'text' ? parseTextSong(entry.text, entry.title) : parseSong(entry.abc); }
+// eingelernter Klang-Fingerabdruck (nur gültig, wenn die Zeilenzahl passt)
+function getRef(id, song) { const r = store.get('ref.' + id, null); return r && (!song || r.lineTimes.length === song.lines.length) ? r : null; }
 function getPlaylists() { return store.get('playlists', []); }
 function savePlaylists(list) { store.set('playlists', list); }
 const prefsOf = id => Object.assign({ order: null, mode: 'listen', bpm: null, keyFix: null, lastT: null }, store.get('pref.' + id, {}));
@@ -89,7 +96,10 @@ function Library() {
   const empty = h('p', { class: 'empty hidden' }, 'Kein Lied gefunden.');
   const cards = songs.map(s => {
     let meta = [];
-    try { const p = parseSong(s.abc); meta = [`${p.verses} ${p.verses > 1 ? 'Strophen' : 'Strophe'}`, `${p.lines.length} Zeilen`]; } catch (e) { meta = ['⚠️ Fehler in den Noten']; }
+    try {
+      const p = loadModel(s);
+      meta = p.textOnly ? ['📝 nur Text', getRef(s.id, p) ? '🎓 eingelernt' : `${p.lines.length} Zeilen`] : [`${p.verses} ${p.verses > 1 ? 'Strophen' : 'Strophe'}`, `${p.lines.length} Zeilen`];
+    } catch (e) { meta = ['⚠️ Fehler im Lied']; }
     const card = h('div', { class: 'card', style: `--accent:${accentFor(s.id)}`, role: 'button', tabindex: 0, onclick: () => mount(Player(s.id)), onkeydown: e => { if (e.key === 'Enter') mount(Player(s.id)); } },
       h('div', { class: 'tile' }, s.icon || '🎵'),
       h('div', { class: 'body' },
@@ -132,7 +142,7 @@ function Library() {
 
 function startPlaylist(pl) {
   // alle Lieder vorab laden und prüfen
-  const ids = pl.ids.filter(i => { const s = getSong(i); if (!s) return false; try { parseSong(s.abc); return true; } catch (e) { return false; } });
+  const ids = pl.ids.filter(i => { const s = getSong(i); if (!s) return false; try { loadModel(s); return true; } catch (e) { return false; } });
   if (!ids.length) { toast('Diese Playlist hat noch keine Lieder.'); PlaylistEditor(pl.id); return; }
   if (ids.length < pl.ids.length) toast(`${pl.ids.length - ids.length} Lied(er) fehlen oder sind fehlerhaft und werden übersprungen.`, 4000);
   mount(Player(ids[0], { id: pl.id, name: pl.name, ids, index: 0 }));
@@ -186,8 +196,9 @@ function GlobalSettings() {
       if (!data.songs) throw new Error();
       const list = userSongs();
       let n = 0;
-      for (const s of data.songs) { if (!s.abc) continue; const i = list.findIndex(x => x.id === s.id); if (i >= 0) list[i] = s; else list.push(s); n++; }
+      for (const s of data.songs) { if (!s.abc && !s.text) continue; const i = list.findIndex(x => x.id === s.id); if (i >= 0) list[i] = s; else list.push(s); n++; }
       store.set('songs', list);
+      if (data.refs) for (const [id, r] of Object.entries(data.refs)) store.set('ref.' + id, r);
       if (data.prefs) for (const [id, p] of Object.entries(data.prefs)) store.set('pref.' + id, p);
       if (data.playlists) { const pls = getPlaylists(); for (const pl of data.playlists) { const i = pls.findIndex(x => x.id === pl.id); if (i >= 0) pls[i] = pl; else pls.push(pl); } savePlaylists(pls); }
       toast(`${n} Lieder importiert ✔`);
@@ -215,6 +226,7 @@ function GlobalSettings() {
       h('li', {}, 'Lied antippen → ▶ drücken. Das iPad hört über das Mikrofon zu.'),
       h('li', {}, 'Während des Vorspiels erkennt SingMit die Tonart. Wenn die Kinder anfangen zu singen: „Einsatz!“ tippen.'),
       h('li', {}, 'Ab dann läuft die Markierung automatisch mit. Mit ⏪ ⏩ oder der Zeilenliste ☰ kann man jederzeit springen.'),
+      h('li', {}, 'Lieder ohne Noten (nur Text): Zeile für Zeile weitertippen – oder einmal „Einlernen“ (die Musiker spielen, du tippst die Zeilen mit). Danach hört SingMit auch bei diesem Lied selbst mit.'),
       h('li', {}, 'Tastatur / Presenter: Leertaste = Start/Einsatz, ← → = Zeile, Esc = Stopp, F = Vollbild.'),
       h('li', {}, 'Datenschutz: Das Mikrofon wird nur auf dem Gerät ausgewertet. Es wird nichts aufgenommen, gespeichert oder verschickt.')),
   ));
@@ -227,8 +239,9 @@ function GlobalSettings() {
 function exportBook() {
   const songs = userSongs();
   const prefs = {};
-  for (const s of allSongs()) { const p = store.get('pref.' + s.id, null); if (p) prefs[s.id] = p; }
-  const blob = new Blob([JSON.stringify({ app: 'SingMit', version: 1, exported: new Date().toISOString(), songs, prefs, playlists: getPlaylists() }, null, 1)], { type: 'application/json' });
+  const refs = {};
+  for (const s of allSongs()) { const p = store.get('pref.' + s.id, null); if (p) prefs[s.id] = p; const r = store.get('ref.' + s.id, null); if (r) refs[s.id] = r; }
+  const blob = new Blob([JSON.stringify({ app: 'SingMit', version: 1, exported: new Date().toISOString(), songs, prefs, refs, playlists: getPlaylists() }, null, 1)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `SingMit-Liederbuch-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
 }
@@ -238,8 +251,14 @@ function exportBook() {
 // ======================================================================
 function Player(id, pl = null) {
   const entry = getSong(id);
-  const song = parseSong(entry.abc);
+  const song = loadModel(entry);
+  const isText = !!song.textOnly;
+  let ref = isText ? getRef(id, song) : null;
+  let rec = null; // RefRecorder beim Einlernen
   const prefs = prefsOf(id);
+  // Modus: Noten-Lieder listen|tempo; Text-Lieder manual|learn|listen (listen nur wenn eingelernt)
+  const mode = () => !isText ? (prefs.mode === 'tempo' ? 'tempo' : 'listen')
+    : prefs.mode === 'learn' ? 'learn' : (prefs.mode === 'listen' && ref ? 'listen' : 'manual');
   let seq = makeSequence(song, prefs.order);
   const bpm = () => prefs.bpm || song.bpm;
   const nLines = song.lines.length;
@@ -270,7 +289,7 @@ function Player(id, pl = null) {
   const msg = h('div', { class: 'big-msg hidden' });
   const ball = h('div', { class: 'ball hidden' });
   const buddy = critter(critterFor(id), 'peek-stage');
-  const stage = h('div', { class: 'stage', onclick: () => controls.classList.remove('min') }, verseTag, statusTag, msg, prevL, curL, nextL, ball, buddy);
+  const stage = h('div', { class: 'stage', onclick: () => { controls.classList.remove('min'); if (state === 'run' && isText && mode() !== 'listen') stepLine(1); } }, verseTag, statusTag, msg, prevL, curL, nextL, ball, buddy);
   const btnPrev = h('button', { class: 'c', title: 'Zeile zurück', onclick: () => stepLine(-1) }, h('span', { class: 'i' }, '⏪'), h('span', { class: 'l' }, 'Zeile'));
   const btnNext = h('button', { class: 'c', title: 'Zeile vor', onclick: () => stepLine(1) }, h('span', { class: 'i' }, '⏩'), h('span', { class: 'l' }, 'Zeile'));
   const btnMainI = h('span', { class: 'i' }, '▶'), btnMainL = h('span', { class: 'l' }, 'Start');
@@ -303,9 +322,12 @@ function Player(id, pl = null) {
       nextL.innerHTML = lineHtml(g + 1, false);
       fit(curL); fit(nextL); fit(prevL);
       const v = seq.lineStarts[g].verse;
-      verseTag.innerHTML = seq.order.length > 1 ? seq.order.map((vv, k) => `<span class="vchip${k === loc.pass ? ' on' : k < loc.pass ? ' done' : ''}">${k === loc.pass ? 'Strophe ' : ''}${vv + 1}</span>`).join('') : '';
+      if (isText) {
+        const b = song.lines[loc.line].block;
+        verseTag.innerHTML = song.blocks.length > 1 ? song.blocks.map((_, k) => `<span class="vchip${k === b ? ' on' : k < b ? ' done' : ''}">${k === b ? 'Teil ' : ''}${k + 1}</span>`).join('') : '';
+      } else verseTag.innerHTML = seq.order.length > 1 ? seq.order.map((vv, k) => `<span class="vchip${k === loc.pass ? ' on' : k < loc.pass ? ' done' : ''}">${k === loc.pass ? 'Strophe ' : ''}${vv + 1}</span>`).join('') : '';
     }
-    const highlight = state === 'run' || state === 'done' || (state === 'idle' && disp > startPos + 0.01);
+    const highlight = (!isText || mode() === 'listen') && state !== 'prelude' && (state === 'run' || state === 'done' || (state === 'idle' && disp > startPos + 0.01));
     const noteIdx = highlight ? loc.noteIdx : -1;
     if (noteIdx !== lastNote) {
       lastNote = noteIdx;
@@ -341,21 +363,26 @@ function Player(id, pl = null) {
     btnMainI.textContent = playing ? '⏸' : '▶'; btnMainL.textContent = playing ? 'Pause' : 'Start';
     btnMain.classList.toggle('hidden', state === 'prelude');
     btnEinsatz.classList.toggle('hidden', state !== 'prelude' || !!demo);
-    btnDemo.classList.toggle('hidden', state !== 'idle' && state !== 'done');
+    btnDemo.classList.toggle('hidden', isText || (state !== 'idle' && state !== 'done'));
     if (btnSong) btnSong.classList.toggle('primary', state === 'done');
     const ord = seq.order.map(v => v + 1).join(' → ');
-    info.innerHTML = `${prefs.mode === 'listen' ? '🎤 <b>Mithören</b>' : '⏱ <b>Tempo ' + Math.round(bpm()) + '</b>'}<br>${song.verses > 1 ? 'Strophen ' + ord : ''}`;
+    const m = mode();
+    const label = { listen: '🎤 <b>Mithören</b>', learn: '🎓 <b>Einlernen</b>', manual: '👆 <b>Weitertippen</b>', tempo: '⏱ <b>Tempo ' + Math.round(bpm()) + '</b>' }[m];
+    const sub = isText ? (m === 'manual' ? '⏩ oder Text antippen' : m === 'learn' ? 'bei jeder Zeile ⏩' : '📝 eingelernt') : song.verses > 1 ? 'Strophen ' + ord : '';
+    info.innerHTML = `${label}<br>${sub}`;
     if (state === 'idle') setMsg(disp <= 0.01 && startPos === 0 ? '' : '');
   }
 
   function statusUpdate() {
-    if (prefs.mode !== 'listen' || state === 'idle' || state === 'done') { statusTag.innerHTML = ''; keyInfo.classList.add('hidden'); return; }
+    const m = mode();
+    if ((m !== 'listen' && m !== 'learn') || state === 'idle' || state === 'done') { statusTag.innerHTML = ''; keyInfo.classList.add('hidden'); return; }
     const lvl = audio.level || 0;
     let cls = 'bad', txt = 'zu leise';
-    if (follower && !follower.silent) { cls = state === 'run' ? (follower.confidence > 0.6 ? 'ok' : 'mid') : 'ok'; txt = state === 'run' ? '' : 'hört zu'; }
+    if (rec) { cls = lvl >= 1e-4 ? 'ok' : 'bad'; txt = state === 'prelude' ? '🎓 lernt mit' : currentLineIdx() === nLines - 1 ? '🎓 am Liedende ⏩ tippen' : '🎓 lernt mit – neue Zeile: ⏩'; }
+    else if (follower && !follower.silent) { cls = state === 'run' ? (follower.confidence > 0.6 ? 'ok' : 'mid') : 'ok'; txt = state === 'run' ? '' : 'hört zu'; }
     if (lvl < 1e-4) txt = 'kein Ton';
     statusTag.innerHTML = `<span class="dot live ${cls}"></span>${txt}`;
-    keyInfo.classList.toggle('hidden', !follower);
+    keyInfo.classList.toggle('hidden', !follower || isText);
     if (follower) keyInfo.textContent = (prefs.keyFix != null ? '🔒 ' : '🎸 ') + keyName(song.keyRoot, follower.keyT);
   }
 
@@ -368,19 +395,32 @@ function Player(id, pl = null) {
   async function start() {
     buddy.classList.remove('party');
     if (state === 'done') { disp = startPos = 0; rendered = null; }
+    const m = mode();
+    if (m === 'learn') { startPos = 0; rendered = null; }
     disp = startPos;
-    if (prefs.mode === 'listen') {
+    if (m === 'listen' || m === 'learn') {
       try {
         await audio.startMic();
       } catch (e) {
-        toast('🎤 Mikrofon nicht verfügbar: ' + (e.message || e.name) + ' – ich nutze den Tempo-Modus.', 5000);
-        prefs.mode = 'tempo'; savePrefs(id, prefs);
+        if (m === 'learn') { toast('🎤 Zum Einlernen braucht SingMit das Mikrofon: ' + (e.message || e.name), 6000); return; }
+        toast('🎤 Mikrofon nicht verfügbar: ' + (e.message || e.name) + (isText ? ' – weiter mit Weitertippen.' : ' – ich nutze den Tempo-Modus.'), 5000);
+        prefs.mode = isText ? 'manual' : 'tempo'; savePrefs(id, prefs);
         return start();
       }
-      follower = new Follower(song, seq, { bpm: bpm(), fixedT: prefs.keyFix, preferT: prefs.lastT });
-      audio.onFrame = (c, r, dt) => follower.step(c, r, dt);
-      state = 'prelude';
-      setMsg(`🎵 Vorspiel …<small>Tippe „Einsatz!“, wenn ihr anfangt zu singen</small>`);
+      if (m === 'learn') {
+        rec = new RefRecorder();
+        audio.onFrame = (c, r, dt) => rec && rec.push(c, r, dt);
+        state = 'prelude';
+        setMsg(`🎓 Einlernen – Vorspiel …<small>Beim ersten gesungenen Wort „Einsatz!“ tippen, danach bei jeder neuen Zeile ⏩ (oder den Text antippen). Am Liedende noch einmal ⏩.</small>`);
+      } else {
+        follower = isText ? new Follower(null, null, { model: refModel(ref), preferT: prefs.lastT })
+          : new Follower(song, seq, { bpm: bpm(), fixedT: prefs.keyFix, preferT: prefs.lastT });
+        audio.onFrame = (c, r, dt) => follower.step(c, r, dt);
+        state = 'prelude';
+        setMsg(`🎵 Vorspiel …<small>Tippe „Einsatz!“, wenn ihr anfangt zu singen</small>`);
+      }
+    } else if (m === 'manual') {
+      state = 'run'; setMsg(''); rendered = null;
     } else {
       state = 'countin'; countT = 0;
       setMsg('');
@@ -391,7 +431,8 @@ function Player(id, pl = null) {
 
   function einsatz() {
     if (state !== 'prelude') return;
-    follower.start(startPos);
+    if (rec) rec.mark();
+    else follower.start(isText ? posToRef(song, ref, startPos) : startPos);
     disp = startPos;
     state = 'run'; setMsg(''); rendered = null; silentFor = 0;
     updateUi();
@@ -400,6 +441,7 @@ function Player(id, pl = null) {
   function pause() {
     // Pause = anhalten, Position behalten (Mikrofon aus)
     audio.stop();
+    if (rec) { rec = null; toast('Einlernen abgebrochen – beim nächsten Start geht es von vorne los.', 4000); }
     if (follower && follower.started && follower.confidence > 0.6 && prefs.keyFix == null) { prefs.lastT = follower.keyT; savePrefs(id, prefs); }
     startPos = lineStartBefore(disp);
     state = 'idle'; follower = null; demo = null;
@@ -433,20 +475,40 @@ function Player(id, pl = null) {
   function currentLineIdx() { let k = 0; while (k < seq.lineStarts.length - 1 && seq.lineStarts[k + 1].pos <= disp + 0.01) k++; return k; }
 
   function jumpTo(k) {
+    if (rec) { toast('Beim Einlernen geht es nur vorwärts mit ⏩. Neu beginnen: ⏹'); return; }
     k = Math.max(0, Math.min(seq.lineStarts.length - 1, k));
     const pos = seq.lineStarts[k].pos;
     if (state === 'done') { state = 'idle'; setMsg(''); }
     disp = pos; rendered = null; lastNote = -2;
-    if (state === 'run' && follower) follower.jump(pos);
+    if (state === 'run' && follower) follower.jump(isText ? posToRef(song, ref, pos) : pos);
     if (state === 'idle' || state === 'prelude') startPos = pos;
     if (state === 'countin') startPos = pos;
     render();
   }
   function stepLine(d) {
     const k = currentLineIdx();
+    if (rec && state === 'run') { if (d > 0) learnNext(k); else toast('Beim Einlernen geht es nur vorwärts mit ⏩. Neu beginnen: ⏹'); return; }
+    if (rec) return;
+    if (d > 0 && state === 'run' && isText && mode() === 'manual' && k >= seq.lineStarts.length - 1) return finish();
     // während des Singens: "zurück" am Zeilenanfang = vorige Zeile, sonst Anfang dieser Zeile
     if (d < 0 && state === 'run' && disp - seq.lineStarts[k].pos > 1) return jumpTo(k);
     jumpTo(k + d);
+  }
+
+  // Einlernen: nächste Zeile beginnt jetzt – nach der letzten Zeile wird gespeichert
+  function learnNext(k) {
+    if (k < nLines - 1) { rec.mark(); disp = seq.lineStarts[k + 1].pos; rendered = null; return; }
+    const heard = rec.frames.filter(f => f.some(v => v > 0)).length / Math.max(1, rec.frames.length);
+    if (heard < 0.3) {
+      rec = null; audio.stop(); state = 'idle'; disp = startPos = 0; rendered = null; updateUi(); unlockScreen();
+      setMsg('🎤 Kaum Musik gehört<small>Das Einlernen wurde nicht gespeichert. Ist das Mikrofon erlaubt? Das iPad näher zu den Musikern legen und nochmal ▶ drücken.</small>');
+      return;
+    }
+    const r = rec.finish(); rec = null;
+    store.set('ref.' + id, r); ref = r;
+    prefs.mode = 'listen'; savePrefs(id, prefs);
+    finish();
+    setMsg('🎓 Eingelernt!<small>Ab jetzt hört SingMit bei diesem Lied selbst mit (Modus „Mithören“). Gespeichert wurde nur ein Klang-Fingerabdruck – keine Aufnahme.</small>');
   }
 
   async function startDemo() {
@@ -480,15 +542,16 @@ function Player(id, pl = null) {
       else setMsg(`<div class="countin">${n}</div>`);
     } else if (state === 'run') {
       if (prefs.mode === 'listen' && follower) {
-        const target = follower.estimate + 0.12 * bpm() * follower.tempo / 60;
+        const target = isText ? refToPos(song, ref, follower.estimate + 0.12 * follower.tempo) : follower.estimate + 0.12 * bpm() * follower.tempo / 60;
         if (follower.silent) silentFor += dt; else silentFor = 0;
         if (target >= disp - 0.6) { backTimer = 0; if (target > disp) disp += (target - disp) * Math.min(1, dt * 7); }
         else { backTimer += dt; if (backTimer > 0.8) { disp = target; backTimer = 0; } }
-        if (silentFor > 6 && disp > seq.total - song.beatsPerBar * 2) finish();
-      } else if (prefs.mode !== 'listen') {
+        const nearEnd = isText ? disp >= seq.lineStarts[seq.lineStarts.length - 1].pos : disp > seq.total - song.beatsPerBar * 2;
+        if (silentFor > 6 && nearEnd) finish();
+      } else if (mode() === 'tempo') {
         disp += dt * bpm() / 60;
       }
-      if (disp >= seq.total - 0.02) { if (!demo || prefs.mode !== 'listen') finish(); else disp = seq.total - 0.02; }
+      if (disp >= seq.total - 0.02) { if (!demo || mode() !== 'listen') finish(); else disp = seq.total - 0.02; }
     }
     if (state !== 'done' && state !== 'countin') render();
     progFill.style.width = (state === 'done' ? 100 : Math.max(0, Math.min(100, 100 * disp / seq.total))) + '%';
@@ -502,6 +565,7 @@ function Player(id, pl = null) {
     const cur = currentLineIdx();
     seq.lineStarts.forEach((ls, k) => {
       if (ls.line === 0 && song.verses > 1) list.append(h('div', { class: 'vh' }, `Strophe ${ls.verse + 1}`));
+      if (isText && song.blocks.length > 1) { const b = song.blocks.findIndex(x => x.first === ls.line); if (b >= 0) list.append(h('div', { class: 'vh' }, `Teil ${b + 1}`)); }
       const txt = lineSyllables(song, ls.line, ls.verse);
       const words = groupWords(txt).map(w => w.map(s => s.text).join('')).join(' ') || '♪ ♪ ♪';
       list.append(h('button', { class: k === cur ? 'cur' : '', onclick: () => { jumpTo(k); s.close(); } }, words));
@@ -523,6 +587,7 @@ function Player(id, pl = null) {
     const body = h('div', {});
     const draw = () => {
       body.innerHTML = '';
+      if (isText) { drawText(); return; }
       if (song.verses > 1) {
         const ord = prefs.order || seq.order;
         body.append(h('h3', {}, 'Strophen & Reihenfolge'),
@@ -558,6 +623,26 @@ function Player(id, pl = null) {
           h('button', { class: 'chip' + (settings.upper ? ' on' : ''), onclick: () => { settings.upper = !settings.upper; saveSettings(); draw(); } }, 'GROSS'),
           h('button', { class: 'chip' + (settings.light ? ' on' : ''), onclick: () => { settings.light = !settings.light; saveSettings(); draw(); } }, 'Hell')));
     };
+    function drawText() {
+      const m = mode();
+      const chip = (k, label, dis) => h('button', { class: 'chip' + (m === k ? ' on' : ''), disabled: dis, onclick: () => { prefs.mode = k; commit(); } }, label);
+      body.append(h('h3', {}, 'Modus (Lied ohne Noten)'),
+        h('div', { class: 'row' }, chip('manual', '👆 Weitertippen'), chip('learn', '🎓 Einlernen'), chip('listen', '🎤 Mithören', !ref)),
+        h('p', {}, {
+          manual: 'Du tippst zur nächsten Zeile: ⏩, Leertaste, Presenter oder einfach auf den Text tippen.',
+          learn: 'Einmal einlernen: Die Musiker spielen das Lied, du tippst „Einsatz!“ und dann bei jeder neuen Zeile ⏩. SingMit merkt sich dabei nur einen Klang-Fingerabdruck (keine Aufnahme). Danach hört es bei diesem Lied selbst mit.',
+          listen: 'SingMit hört zu und folgt den Musikern – anhand des Eingelernten. Tempo und Tonart dürfen sich ändern.',
+        }[m]),
+        ref ? h('p', {}, `🎓 Eingelernt am ${new Date(ref.learned).toLocaleDateString('de-AT')}. `,
+          h('button', { class: 'chip', onclick: () => { if (!confirm('Eingelerntes löschen?')) return; store.del('ref.' + id); ref = null; if (prefs.mode === 'listen') prefs.mode = 'manual'; commit(); } }, '🗑 Eingelerntes löschen'))
+          : h('p', {}, '„Mithören“ geht, sobald das Lied einmal eingelernt wurde.'),
+        h('h3', {}, 'Schriftgröße'),
+        h('div', { class: 'row' },
+          h('button', { class: 'chip', onclick: () => { settings.scale = Math.max(0.6, settings.scale - 0.1); saveSettings(); rendered = null; } }, 'A−'),
+          h('button', { class: 'chip', onclick: () => { settings.scale = Math.min(1.6, settings.scale + 0.1); saveSettings(); rendered = null; } }, 'A+'),
+          h('button', { class: 'chip' + (settings.upper ? ' on' : ''), onclick: () => { settings.upper = !settings.upper; saveSettings(); draw(); } }, 'GROSS'),
+          h('button', { class: 'chip' + (settings.light ? ' on' : ''), onclick: () => { settings.light = !settings.light; saveSettings(); draw(); } }, 'Hell')));
+    }
     const setOrder = o => { prefs.order = o; commit(); };
     const commit = () => {
       savePrefs(id, prefs);
@@ -582,7 +667,7 @@ function Player(id, pl = null) {
     const k = e.key;
     if (state === 'done' && nextEntry && [' ', 'Enter', 'ArrowRight', 'PageDown', 'ArrowDown'].includes(k)) { e.preventDefault(); nextSong(); return; }
     if ((k === 'n' || k === 'N') && nextEntry) { nextSong(); return; }
-    if (k === ' ' || k === 'Enter') { e.preventDefault(); if (state === 'prelude') einsatz(); else if (state === 'idle' || state === 'done') start(); }
+    if (k === ' ' || k === 'Enter') { e.preventDefault(); if (state === 'prelude') einsatz(); else if (state === 'idle' || state === 'done') start(); else if (state === 'run' && isText && mode() !== 'listen') stepLine(1); }
     else if (k === 'ArrowRight' || k === 'PageDown' || k === 'ArrowDown') { e.preventDefault(); stepLine(1); }
     else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'ArrowUp') { e.preventDefault(); stepLine(-1); }
     else if (k === 'Escape') stop();
@@ -616,49 +701,108 @@ w: Hier steht der Text,
 w: Sil-be für Sil-be.
 `;
 
+// Liedtext aus einem Noten-Lied (für den Wechsel auf "Nur Text")
+function lyricsFromAbc(abc) {
+  try {
+    const so = parseSong(abc), out = [];
+    for (let v = 0; v < so.verses; v++) {
+      if (v) out.push('');
+      so.lines.forEach((l, li) => { const t = groupWords(lineSyllables(so, li, v)).map(w => w.map(x => x.text).join('')).join(' '); if (t) out.push(t); });
+    }
+    return { title: so.title, text: out.join('\n') };
+  } catch (e) { return null; }
+}
+
 function Editor(id) {
   const existing = id ? getSong(id) : null;
   const isBuiltin = existing && EXAMPLE_SONGS.some(s => s.id === existing.id);
+  let kind = existing && existing.type === 'text' ? 'text' : 'abc';
   const el = h('div', { class: 'editor' });
   const icon = h('input', { type: 'text', value: existing ? (existing.icon || '🎵') : '🎵', style: 'width:70px;font-size:28px;text-align:center', maxlength: 4, title: 'Symbol (Emoji)' });
+  // --- mit Noten ---
   const ta = h('textarea', { spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' });
-  ta.value = existing ? existing.abc : TEMPLATE;
+  ta.value = existing && existing.abc ? existing.abc : TEMPLATE;
   const notation = h('div', { class: 'notation' });
   const check = h('div', {});
   const lyricsPrev = h('div', { class: 'preview-lines' });
-  const fileIn = h('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, class: 'hidden', onchange: () => showFiles() });
+  // --- nur Text ---
+  const titleIn = h('input', { type: 'text', placeholder: 'Titel des Liedes', value: existing && existing.type === 'text' ? existing.title : '' });
+  const textTa = h('textarea', { class: 'lyrics-ta', placeholder: 'Liedtext hier eintippen oder einfügen …\n\nEine Zeile hier = eine Zeile am Beamer.\nEine Leerzeile beginnt eine neue Strophe oder den Refrain.' });
+  textTa.value = existing && existing.type === 'text' ? existing.text : '';
+  const tcheck = h('div', {});
+  const tprev = h('div', { class: 'preview-lines' });
+  // --- Import ---
+  const fileIn = h('input', { type: 'file', multiple: true, class: 'hidden', onchange: () => showFiles() });
   const thumbs = h('div', { class: 'thumbs' });
   const impStatus = h('div', {});
+  const impTitle = h('h3', {});
+  const impHelp = h('p', { style: 'color:var(--muted);font-size:14px;margin:6px 0 0' });
   let probe = null;
+
+  const btnProbe = h('button', { class: 'pill', onclick: playProbe }, '🔊 Probe hören');
+  const kindAbc = h('button', { class: 'chip', onclick: () => setKind('abc') }, '🎼 Noten + Text');
+  const kindText = h('button', { class: 'chip', onclick: () => setKind('text') }, '📝 Nur Text (ohne Noten)');
+  const kindHelp = h('p', { style: 'color:var(--muted);font-size:14px;margin:6px 0 0' });
+  const abcCols = h('div', { class: 'ed-cols' },
+    h('div', {}, h('div', { class: 'box' }, h('h3', {}, 'Noten & Text (ABC-Notation)'), ta,
+      h('p', { style: 'color:var(--muted);font-size:14px' }, 'Jede Notenzeile ist eine Karaoke-Zeile. Darunter steht pro Strophe eine Zeile „w:“ mit den Silben (Sil-ben mit Bin-de-strich). Akkorde für die Gitarre in Anführungszeichen, z.B. "G7".'))),
+    h('div', {}, h('div', { class: 'box has-peek' }, critter('zirpi', 'peek-box'), h('h3', {}, 'Prüfung'), check),
+      h('div', { class: 'box' }, h('h3', {}, 'Noten'), notation),
+      h('div', { class: 'box' }, h('h3', {}, 'Text je Strophe'), lyricsPrev)));
+  const textCols = h('div', { class: 'ed-cols' },
+    h('div', {}, h('div', { class: 'box' }, h('h3', {}, 'Titel'), titleIn, h('h3', {}, 'Liedtext'), textTa,
+      h('p', { style: 'color:var(--muted);font-size:14px' }, 'Eine Zeile = eine Karaoke-Zeile (lieber kurz, ca. 4–8 Wörter). Leerzeile = neue Strophe oder Refrain. Teile, die wiederholt werden (z.B. der Refrain), so oft hinschreiben, wie sie gesungen werden.'))),
+    h('div', {}, h('div', { class: 'box has-peek' }, critter('zirpi', 'peek-box'), h('h3', {}, 'Prüfung'), tcheck),
+      h('div', { class: 'box' }, h('h3', {}, 'Vorschau'), tprev)));
 
   el.append(
     h('header', {},
       h('button', { class: 'pill', onclick: () => mount(Library()) }, '‹ Zurück'),
-      h('h1', {}, existing ? 'Lied bearbeiten' : 'Neues Lied'), icon,
-      h('button', { class: 'pill', onclick: playProbe }, '🔊 Probe hören'),
+      h('h1', {}, existing ? 'Lied bearbeiten' : 'Neues Lied'), icon, btnProbe,
       existing ? h('button', { class: 'pill danger', onclick: del }, isBuiltin ? 'Ausblenden' : '🗑 Löschen') : null,
       h('button', { class: 'pill primary', onclick: save }, '💾 Speichern')),
+    h('div', { class: 'box' }, h('h3', {}, 'Was gibt es zu diesem Lied?'), h('div', { class: 'row' }, kindAbc, kindText), kindHelp),
     h('div', { class: 'box' },
-      h('h3', {}, '📄 Aus Notenblatt erkennen (PDF oder Foto)'),
+      impTitle,
       h('div', { class: 'row' },
         h('button', { class: 'pill', onclick: () => fileIn.click() }, '📷 Datei / Foto wählen'), fileIn,
         h('button', { class: 'pill primary', onclick: runImport }, '✨ Automatisch erkennen'),
         h('button', { class: 'pill', onclick: copyPrompt }, '🆓 Kostenlos über claude.ai')),
-      thumbs, impStatus,
-      h('p', { style: 'color:var(--muted);font-size:14px;margin:6px 0 0' }, 'Automatisch: braucht einen API-Schlüssel (Einstellungen), wenige Cent pro Lied. Kostenlos: Text kopieren, bei claude.ai zusammen mit dem Notenblatt einfügen und die Antwort unten ins Feld kopieren. Bitte das Ergebnis immer kurz prüfen (Vorschau rechts).')),
-    h('div', { class: 'ed-cols' },
-      h('div', {}, h('div', { class: 'box' }, h('h3', {}, 'Noten & Text (ABC-Notation)'), ta,
-        h('p', { style: 'color:var(--muted);font-size:14px' }, 'Jede Notenzeile ist eine Karaoke-Zeile. Darunter steht pro Strophe eine Zeile „w:“ mit den Silben (Sil-ben mit Bin-de-strich). Akkorde für die Gitarre in Anführungszeichen, z.B. "G7".'))),
-      h('div', {}, h('div', { class: 'box has-peek' }, critter('zirpi', 'peek-box'), h('h3', {}, 'Prüfung'), check),
-        h('div', { class: 'box' }, h('h3', {}, 'Noten'), notation),
-        h('div', { class: 'box' }, h('h3', {}, 'Text je Strophe'), lyricsPrev))));
+      thumbs, impStatus, impHelp),
+    abcCols, textCols);
+
+  function setKind(k) {
+    kind = k;
+    const t = k === 'text';
+    kindAbc.classList.toggle('on', !t); kindText.classList.toggle('on', t);
+    abcCols.classList.toggle('hidden', t); textCols.classList.toggle('hidden', !t);
+    btnProbe.classList.toggle('hidden', t);
+    fileIn.accept = t ? 'image/*,application/pdf,.txt,text/plain' : 'image/*,application/pdf';
+    impTitle.textContent = t ? '📄 Liedtext aus Foto, PDF oder Textdatei' : '📄 Aus Notenblatt erkennen (PDF oder Foto)';
+    impHelp.textContent = t
+      ? 'Am einfachsten: Text oben ins Feld einfügen. Textdateien (.txt) werden direkt übernommen. Fotos/PDFs: automatisch mit API-Schlüssel (wenige Cent) oder kostenlos über claude.ai.'
+      : 'Automatisch: braucht einen API-Schlüssel (Einstellungen), wenige Cent pro Lied. Kostenlos: Text kopieren, bei claude.ai zusammen mit dem Notenblatt einfügen und die Antwort ins Notenfeld einfügen.';
+    kindHelp.textContent = t
+      ? 'Nur Text: Im Lied tippst du zur nächsten Zeile weiter. Oder du lässt SingMit das Lied einmal „einlernen“ (Musiker spielen, du tippst mit) – danach hört es selbst mit.'
+      : 'Mit Noten hört SingMit von Anfang an selbst mit und markiert jede Silbe.';
+    if (t && !textTa.value.trim() && (existing ? existing.abc : ta.value !== TEMPLATE)) {
+      const l = lyricsFromAbc(ta.value);
+      if (l) { textTa.value = l.text; if (!titleIn.value) titleIn.value = l.title; }
+    }
+    if (t) previewText(); else preview();
+  }
 
   let timer = 0;
   ta.addEventListener('input', () => {
     if (/```/.test(ta.value)) { try { ta.value = extractAbc(ta.value); } catch (e) { } }
     clearTimeout(timer); timer = setTimeout(preview, 350);
   });
-  setTimeout(preview, 0);
+  textTa.addEventListener('input', () => {
+    if (/```/.test(textTa.value)) setLyrics(extractLyrics(textTa.value));
+    clearTimeout(timer); timer = setTimeout(previewText, 300);
+  });
+  titleIn.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(previewText, 300); });
+  setTimeout(() => setKind(kind), 0);
 
   function preview() {
     check.innerHTML = ''; lyricsPrev.innerHTML = '';
@@ -681,26 +825,67 @@ function Editor(id) {
     return song;
   }
 
+  function previewText() {
+    tcheck.innerHTML = ''; tprev.innerHTML = '';
+    let song;
+    try { song = parseTextSong(textTa.value, titleIn.value.trim() || 'Neues Lied'); }
+    catch (e) { tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Bitte den Liedtext eintippen oder einfügen.')); return null; }
+    tcheck.append(h('div', { class: 'msg ok' }, `✔ „${song.title}“ · ${song.lines.length} Zeilen · ${song.blocks.length} ${song.blocks.length > 1 ? 'Teile' : 'Teil'}`));
+    if (!titleIn.value.trim() && song.title === 'Neues Lied') tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Bitte noch einen Titel eingeben.'));
+    const long = song.lines.filter(l => l.last - l.first + 1 > 9).map(l => l.index + 1);
+    if (long.length) tcheck.append(h('div', { class: 'msg info' }, `ℹ️ Zeile ${long.join(', ')} ist sehr lang – am Beamer besser lesbar, wenn du sie teilst.`));
+    const oldRef = existing ? store.get('ref.' + existing.id, null) : null;
+    if (oldRef && oldRef.lineTimes.length !== song.lines.length) tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Die Zeilen haben sich geändert – das Eingelernte passt nicht mehr und wird beim Speichern gelöscht. Bitte danach neu einlernen.'));
+    song.blocks.forEach((b, k) => {
+      if (song.blocks.length > 1) tprev.append(h('div', { class: 'v' }, `Teil ${k + 1}`));
+      const end = k + 1 < song.blocks.length ? song.blocks[k + 1].first : song.lines.length;
+      for (let li = b.first; li < end; li++) tprev.append(h('div', {}, groupWords(lineSyllables(song, li, 0)).map(w => w.map(x => x.text).join('')).join(' ')));
+    });
+    return song;
+  }
+
+  // Text übernehmen (eine Zeile "T: Titel" am Anfang wird zum Titel)
+  function setLyrics(txt) {
+    const lines = String(txt).replace(/\r/g, '').split('\n');
+    while (lines.length && !lines[0].trim()) lines.shift();
+    const tm = lines.length ? /^\s*T:\s*(.+)$/.exec(lines[0]) : null;
+    if (tm) { titleIn.value = tm[1].trim(); lines.shift(); }
+    textTa.value = lines.join('\n').replace(/^\s*\n/, '').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+    previewText();
+  }
+
   function showFiles() {
     thumbs.innerHTML = '';
     for (const f of fileIn.files) {
       if (f.type.startsWith('image/')) thumbs.append(h('img', { src: URL.createObjectURL(f), alt: f.name }));
       else thumbs.append(h('div', { class: 'pdf' }, '📄 ' + f.name));
     }
+    if (kind === 'text' && fileIn.files.length && [...fileIn.files].every(isTxt)) runImport();
   }
+  const isTxt = f => f.type.startsWith('text/') || /\.txt$/i.test(f.name);
 
   async function runImport() {
-    if (!fileIn.files.length) { fileIn.click(); return; }
-    if (!settings.apiKey) { toast('Für die automatische Erkennung bitte zuerst einen API-Schlüssel in den Einstellungen eintragen – oder den kostenlosen Weg über claude.ai nutzen.', 6000); return; }
+    const files = [...fileIn.files];
+    if (!files.length) { fileIn.click(); return; }
     impStatus.innerHTML = '';
+    if (kind === 'text' && files.every(isTxt)) {
+      setLyrics((await Promise.all(files.map(f => f.text()))).join('\n\n'));
+      impStatus.append(h('div', { class: 'msg ok' }, '✔ Text übernommen. Bitte prüfen und speichern.'));
+      return;
+    }
+    if (!settings.apiKey) { toast('Für die automatische Erkennung bitte zuerst einen API-Schlüssel in den Einstellungen eintragen – oder den kostenlosen Weg über claude.ai nutzen.', 6000); return; }
     const st = h('div', { class: 'msg info' }, h('span', { class: 'spinner' }), ' ', h('span', {}, 'Starte …'));
     impStatus.append(st);
     try {
-      const abc = await importWithClaude([...fileIn.files], settings.apiKey, t => { st.lastChild.textContent = t; });
-      ta.value = abc;
-      preview();
+      const onSt = t => { st.lastChild.textContent = t; };
+      if (kind === 'text') {
+        setLyrics(await importWithClaude(files.filter(f => !isTxt(f)), settings.apiKey, onSt, { prompt: LYRICS_PROMPT, extract: extractLyrics, what: 'Claude liest den Liedtext' }));
+      } else {
+        ta.value = await importWithClaude(files, settings.apiKey, onSt);
+        preview();
+      }
       impStatus.innerHTML = '';
-      impStatus.append(h('div', { class: 'msg ok' }, '✔ Erkannt! Bitte Text und Noten in der Vorschau prüfen und dann speichern.'));
+      impStatus.append(h('div', { class: 'msg ok' }, kind === 'text' ? '✔ Erkannt! Bitte den Text in der Vorschau prüfen und dann speichern.' : '✔ Erkannt! Bitte Text und Noten in der Vorschau prüfen und dann speichern.'));
     } catch (e) {
       impStatus.innerHTML = '';
       impStatus.append(h('div', { class: 'msg err' }, '⚠️ ' + (e.message || e)));
@@ -708,8 +893,10 @@ function Editor(id) {
   }
 
   async function copyPrompt() {
-    try { await navigator.clipboard.writeText(IMPORT_PROMPT); toast('Text kopiert ✔ Jetzt claude.ai öffnen, Notenblatt anhängen, Text einfügen und senden. Die Antwort hier ins Notenfeld einfügen.', 7000); }
-    catch (e) { sheet('Text für claude.ai', h('div', {}, h('p', {}, 'Diesen Text zusammen mit dem Notenblatt bei claude.ai senden:'), h('textarea', { style: 'min-height:300px' }, IMPORT_PROMPT))); }
+    const t = kind === 'text';
+    const prompt = t ? LYRICS_PROMPT : IMPORT_PROMPT;
+    try { await navigator.clipboard.writeText(prompt); toast(t ? 'Text kopiert ✔ Jetzt claude.ai öffnen, Foto/PDF anhängen, Text einfügen und senden. Die Antwort hier ins Feld „Liedtext“ einfügen.' : 'Text kopiert ✔ Jetzt claude.ai öffnen, Notenblatt anhängen, Text einfügen und senden. Die Antwort hier ins Notenfeld einfügen.', 7000); }
+    catch (e) { sheet('Text für claude.ai', h('div', {}, h('p', {}, t ? 'Diesen Text zusammen mit dem Foto/PDF bei claude.ai senden:' : 'Diesen Text zusammen mit dem Notenblatt bei claude.ai senden:'), h('textarea', { style: 'min-height:300px' }, prompt))); }
   }
 
   async function playProbe() {
@@ -721,10 +908,19 @@ function Editor(id) {
   }
 
   function save() {
-    const song = preview();
-    if (!song) { toast('Bitte zuerst die Fehler in den Noten beheben.'); return; }
     const sid = existing ? existing.id : 'u' + Date.now().toString(36);
-    saveSong({ id: sid, icon: icon.value.trim() || '🎵', abc: ta.value });
+    const oldRef = store.get('ref.' + sid, null);
+    if (kind === 'text') {
+      const song = previewText();
+      if (!song) { toast('Bitte zuerst den Liedtext eingeben.'); return; }
+      if (oldRef && oldRef.lineTimes.length !== song.lines.length) { store.del('ref.' + sid); toast('Zeilen geändert – bitte das Lied neu einlernen.', 4000); }
+      saveSong({ id: sid, icon: icon.value.trim() || '📝', type: 'text', title: titleIn.value.trim() || song.title, text: textTa.value });
+    } else {
+      const song = preview();
+      if (!song) { toast('Bitte zuerst die Fehler in den Noten beheben.'); return; }
+      if (oldRef) store.del('ref.' + sid);
+      saveSong({ id: sid, icon: icon.value.trim() || '🎵', abc: ta.value });
+    }
     toast('Gespeichert ✔');
     mount(Library());
   }
@@ -733,7 +929,7 @@ function Editor(id) {
     if (!confirm(isBuiltin ? 'Beispiellied ausblenden?' : 'Lied wirklich löschen?')) return;
     store.set('songs', userSongs().filter(s => s.id !== existing.id));
     if (isBuiltin) store.set('hidden', [...store.get('hidden', []), existing.id]);
-    store.del('pref.' + existing.id);
+    store.del('pref.' + existing.id); store.del('ref.' + existing.id);
     mount(Library());
   }
 

@@ -54,6 +54,23 @@ Danach immer kurz **prüfen** (Vorschau mit Noten und Text je Strophe, „🔊 P
 Die Lieder werden in [ABC-Notation](https://abcnotation.com/) gespeichert: eine Notenzeile = eine Karaoke-Zeile,
 darunter je Strophe eine `w:`-Zeile mit Sil-ben. Akkorde (`"G7"`) helfen der Erkennung sehr.
 
+### Nur Liedtext, keine Noten? Auch gut!
+
+Im Editor **„📝 Nur Text (ohne Noten)“** wählen. Den Text einfach eintippen oder einfügen
+(eine Zeile = eine Zeile am Beamer, Leerzeile = neue Strophe/Refrain). Eine Textdatei (.txt) wird direkt übernommen;
+Fotos/PDFs vom Liedtext erkennt Claude – kostenlos über claude.ai oder automatisch mit API-Schlüssel.
+
+Im Lied gibt es dann drei Modi (⚙️):
+
+- **👆 Weitertippen:** Du tippst zur nächsten Zeile – ⏩, Leertaste, Presenter oder einfach auf den Text.
+- **🎓 Einlernen (einmalig):** Die Musiker spielen das Lied, du tippst „Einsatz!“ und bei jeder neuen Zeile ⏩,
+  am Liedende noch einmal ⏩. SingMit merkt sich dabei nur einen **Klang-Fingerabdruck** (12 Zahlen pro Zehntelsekunde,
+  ca. 10 KB pro Lied) – **keine Tonaufnahme**.
+- **🎤 Mithören:** Danach folgt SingMit bei diesem Lied von selbst – auch wenn schneller, langsamer oder in einer
+  anderen Tonart gespielt wird.
+
+Ändert man später die Zeilen, muss das Lied neu eingelernt werden. Das Eingelernte wird mit dem Liederbuch gesichert.
+
 ## Vertretung / zweites Gerät
 
 Die Lieder liegen **nur auf dem jeweiligen Gerät**. Für die Kollegin am Windows-Laptop:
@@ -64,6 +81,8 @@ dort dieselbe Webadresse öffnen → **„⬆️ Liederbuch öffnen“**. Kein K
 
 - Das Mikrofon wird **nur auf dem Gerät** ausgewertet (Tonhöhen-Analyse im Browser). Es wird **nichts aufgenommen,
   gespeichert oder verschickt**.
+- Beim „Einlernen“ von Liedern ohne Noten wird nur ein Klang-Fingerabdruck (Tonhöhen-Verteilung, aus dem man weder
+  Stimmen noch Musik zurückgewinnen kann) auf dem Gerät gespeichert.
 - Es gibt keinen eigenen Server, keine Konten, kein Tracking. Die Webseite wird nur als Dateien ausgeliefert.
 - Nur beim *automatischen* Liedimport wird das Notenblatt (nicht Ton, keine Kinderdaten) an Claude (Anthropic) geschickt.
 

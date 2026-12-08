@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test/quick.js",
+    "test": "node test/quick.js && node test/textsong.js && node test/learn.js quick",
     "build": "node build.mjs",
     "sim": "node test/sim.js"
   },

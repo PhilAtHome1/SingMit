@@ -15,6 +15,26 @@ Regeln:
 
 Antworte nur mit dem ABC-Code in einem Codeblock (\`\`\`abc ... \`\`\`).`;
 
+export const LYRICS_PROMPT = `Du bekommst ein Foto oder PDF mit dem Text eines Kinderliedes (manchmal auch mit Noten). Schreibe nur den Liedtext für eine Karaoke-App ab.
+
+Regeln:
+- Erste Zeile: T: Titel des Liedes
+- Danach der Text genau in der Reihenfolge, in der gesungen wird. Eine Zeile = eine Karaoke-Zeile: kurze Zeilen (höchstens etwa 8 Wörter), an Vers- oder Sinngrenzen umbrechen.
+- Zwischen Strophen und Refrain eine Leerzeile.
+- Wiederholungen (Refrain, Wiederholungszeichen, „2x“) ausschreiben, so oft wie gesungen wird. Wenn unklar: Refrain nach jeder Strophe.
+- Steht der Text in Silben getrennt unter Noten, die Silben wieder zu ganzen Wörtern zusammensetzen.
+- Keine Strophennummern, keine Akkorde, keine Hinweise wie „Refrain:“.
+- Normale Rechtschreibung mit Satzzeichen.
+
+Antworte nur mit dem Liedtext in einem Codeblock (\`\`\` ... \`\`\`).`;
+
+export function extractLyrics(text) {
+  const m = /```[a-z]*[ \t]*\n([\s\S]*?)```/.exec(text);
+  const t = (m ? m[1] : text).replace(/^```.*$/gm, '').trim();
+  if (!t) throw new Error('Die Antwort enthielt keinen Liedtext.');
+  return t + '\n';
+}
+
 async function fileToBlock(file) {
   if (file.type === 'application/pdf') {
     const data = await toBase64(file);
@@ -46,19 +66,20 @@ export function extractAbc(text) {
   return abc + '\n';
 }
 
-export async function importWithClaude(files, apiKey, onStatus) {
+export async function importWithClaude(files, apiKey, onStatus, opts = {}) {
+  const prompt = opts.prompt || IMPORT_PROMPT, extract = opts.extract || extractAbc;
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
   onStatus && onStatus('Bereite Dateien vor …');
   const blocks = [];
   for (const f of files) blocks.push(await fileToBlock(f));
-  onStatus && onStatus('Claude liest die Noten … (ca. 30–90 Sekunden)');
+  onStatus && onStatus((opts.what || 'Claude liest die Noten') + ' … (ca. 30–90 Sekunden)');
   const stream = client.beta.messages.stream({
     model: 'claude-opus-5-5',
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     output_config: { effort: 'high' },
-    messages: [{ role: 'user', content: [...blocks, { type: 'text', text: IMPORT_PROMPT }] }],
+    messages: [{ role: 'user', content: [...blocks, { type: 'text', text: prompt }] }],
   });
   let msg;
   try {
@@ -72,5 +93,5 @@ export async function importWithClaude(files, apiKey, onStatus) {
   }
   if (msg.stop_reason === 'refusal') throw new Error('Claude konnte dieses Dokument nicht bearbeiten.');
   const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
-  return extractAbc(text);
+  return extract(text);
 }

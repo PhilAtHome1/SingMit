@@ -148,6 +148,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--sung); }
 .ed-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 @media (max-width: 900px) { .ed-cols { grid-template-columns: 1fr; } }
 .editor textarea { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; min-height: 420px; line-height: 1.4; }
+.editor textarea.lyrics-ta { font-family: inherit; font-size: 19px; line-height: 1.5; min-height: 360px; }
 .box { background: var(--bg2); border-radius: var(--r); padding: 18px; margin-bottom: 16px; border: 1px solid var(--line); position: relative; }
 .box h3 { margin: 0 0 12px; font-size: 18px; }
 .notation { background: #fff; color: #111; border-radius: 12px; padding: 6px; overflow-x: auto; }
