@@ -23,6 +23,18 @@ zum Ausprobieren ohne Musiker.
 
 **Ohne Mikrofon:** In den Lied-Einstellungen „⏱ Festes Tempo“ wählen – dann läuft die Markierung im eingestellten Tempo.
 
+## Playlists (mehrere Lieder hintereinander)
+
+Auf der Startseite unter **🎶 Playlists → „➕ Neue Playlist“**: Namen geben (z.B. „Morgenkreis“), Lieder antippen,
+mit ↑ ↓ sortieren, **💾 Speichern**. Die Playlist-Karte antippen startet das erste Lied – alle Lieder sind dabei
+schon vorgeladen.
+
+- Unten rechts steht immer das **nächste Lied** (⏭). Ein Klick darauf springt sofort weiter.
+- Ist ein Lied fertig, erscheint „Als Nächstes: …“ und der Knopf blinkt. Auch Leertaste, → oder der
+  Presenter (Bild↓) springen dann zum nächsten Lied; **N** springt jederzeit weiter.
+- Oben links zeigt **🎶 2/5**, wo man in der Playlist ist – antippen, um direkt zu einem anderen Lied zu springen.
+- Playlists werden beim „Liederbuch sichern“ mitgespeichert.
+
 ## Neue Lieder hinzufügen
 
 „➕ Lied hinzufügen“ → Notenblatt als **PDF oder Foto** wählen. Zwei Wege:

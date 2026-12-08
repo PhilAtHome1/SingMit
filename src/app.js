@@ -35,6 +35,8 @@ function saveSong(entry) {
   list.push({ id: entry.id, icon: entry.icon, abc: entry.abc, updated: Date.now() });
   store.set('songs', list);
 }
+function getPlaylists() { return store.get('playlists', []); }
+function savePlaylists(list) { store.set('playlists', list); }
 const prefsOf = id => Object.assign({ order: null, mode: 'listen', bpm: null, keyFix: null, lastT: null }, store.get('pref.' + id, {}));
 const savePrefs = (id, p) => store.set('pref.' + id, p);
 
@@ -81,6 +83,18 @@ function Library() {
     h('header', {},
       h('h1', {}, '🎤 Sing', h('span', {}, 'Mit')),
       h('button', { class: 'pill', onclick: () => GlobalSettings() }, '⚙️ Einstellungen')),
+    h('h2', { class: 'section' }, '🎶 Playlists'),
+    h('div', { class: 'grid' },
+      getPlaylists().map(pl => {
+        const valid = pl.ids.filter(i => getSong(i));
+        return h('button', { class: 'card pl', onclick: () => startPlaylist(pl) },
+          h('div', { class: 'ico' }, '🎶'),
+          h('div', { class: 't' }, pl.name),
+          h('div', { class: 'm' }, valid.length ? valid.map(i => getSong(i).icon || '🎵').join(' ') + ` · ${valid.length} Lieder` : 'leer'),
+          h('span', { class: 'edit', title: 'Bearbeiten', onclick: e => { e.stopPropagation(); PlaylistEditor(pl.id); } }, '✏️'));
+      }),
+      h('button', { class: 'card add small', onclick: () => PlaylistEditor(null) }, h('div', { class: 'ico' }, '➕'), h('div', { class: 't' }, 'Neue Playlist'), h('div', { class: 'm' }, 'mehrere Lieder hintereinander'))),
+    h('h2', { class: 'section' }, '🎵 Lieder'),
     h('div', { class: 'grid' },
       songs.map(s => {
         let info = '';
@@ -95,6 +109,53 @@ function Library() {
   return { el };
 }
 
+function startPlaylist(pl) {
+  // alle Lieder vorab laden und prüfen
+  const ids = pl.ids.filter(i => { const s = getSong(i); if (!s) return false; try { parseSong(s.abc); return true; } catch (e) { return false; } });
+  if (!ids.length) { toast('Diese Playlist hat noch keine Lieder.'); PlaylistEditor(pl.id); return; }
+  if (ids.length < pl.ids.length) toast(`${pl.ids.length - ids.length} Lied(er) fehlen oder sind fehlerhaft und werden übersprungen.`, 4000);
+  mount(Player(ids[0], { id: pl.id, name: pl.name, ids, index: 0 }));
+}
+
+function PlaylistEditor(plId) {
+  const lists = getPlaylists();
+  const orig = lists.find(p => p.id === plId);
+  const pl = orig ? { ...orig, ids: orig.ids.slice() } : { id: 'p' + Date.now().toString(36), name: 'Meine Playlist', ids: [] };
+  const name = h('input', { type: 'text', value: pl.name, placeholder: 'Name, z.B. Morgenkreis' });
+  const items = h('div', { class: 'pl-items' });
+  const songs = allSongs();
+  const draw = () => {
+    items.innerHTML = '';
+    if (!pl.ids.length) items.append(h('p', {}, 'Noch leer – unten Lieder antippen, um sie anzuhängen.'));
+    pl.ids.forEach((sid, i) => {
+      const s = getSong(sid);
+      items.append(h('div', { class: 'pl-item' },
+        h('span', { class: 'n' }, i + 1 + '.'),
+        h('span', { class: 'name' }, s ? `${s.icon || '🎵'} ${s.title}` : '⚠️ (gelöscht)'),
+        h('button', { class: 'chip', disabled: i === 0, onclick: () => { [pl.ids[i - 1], pl.ids[i]] = [pl.ids[i], pl.ids[i - 1]]; draw(); } }, '↑'),
+        h('button', { class: 'chip', disabled: i === pl.ids.length - 1, onclick: () => { [pl.ids[i + 1], pl.ids[i]] = [pl.ids[i], pl.ids[i + 1]]; draw(); } }, '↓'),
+        h('button', { class: 'chip', onclick: () => { pl.ids.splice(i, 1); draw(); } }, '✕')));
+    });
+  };
+  const persist = () => {
+    pl.name = name.value.trim() || 'Playlist';
+    const l = getPlaylists().filter(p => p.id !== pl.id);
+    const idx = lists.findIndex(p => p.id === pl.id);
+    l.splice(idx >= 0 ? idx : l.length, 0, { id: pl.id, name: pl.name, ids: pl.ids });
+    savePlaylists(l);
+  };
+  draw();
+  const s = sheet(orig ? 'Playlist bearbeiten' : 'Neue Playlist', h('div', {},
+    h('h3', {}, 'Name'), name,
+    h('h3', {}, 'Reihenfolge'), items,
+    h('h3', {}, 'Lied anhängen'),
+    h('div', { class: 'row' }, songs.map(so => h('button', { class: 'chip', onclick: () => { pl.ids.push(so.id); draw(); } }, `+ ${so.icon || '🎵'} ${so.title}`))),
+    h('div', { class: 'row', style: 'margin-top:22px' },
+      h('button', { class: 'pill primary', onclick: () => { persist(); s.close(); mount(Library()); } }, '💾 Speichern'),
+      h('button', { class: 'pill', onclick: () => { persist(); s.close(); startPlaylist(getPlaylists().find(p => p.id === pl.id)); } }, '▶ Speichern & starten'),
+      orig ? h('button', { class: 'pill danger', onclick: () => { if (!confirm('Playlist löschen? (Die Lieder bleiben erhalten.)')) return; savePlaylists(getPlaylists().filter(p => p.id !== pl.id)); s.close(); mount(Library()); } }, '🗑 Löschen') : null)));
+}
+
 function GlobalSettings() {
   const key = h('input', { type: 'password', placeholder: 'sk-ant-…', value: settings.apiKey || '' });
   const fileIn = h('input', { type: 'file', accept: '.json,application/json', class: 'hidden', onchange: async () => {
@@ -107,6 +168,7 @@ function GlobalSettings() {
       for (const s of data.songs) { if (!s.abc) continue; const i = list.findIndex(x => x.id === s.id); if (i >= 0) list[i] = s; else list.push(s); n++; }
       store.set('songs', list);
       if (data.prefs) for (const [id, p] of Object.entries(data.prefs)) store.set('pref.' + id, p);
+      if (data.playlists) { const pls = getPlaylists(); for (const pl of data.playlists) { const i = pls.findIndex(x => x.id === pl.id); if (i >= 0) pls[i] = pl; else pls.push(pl); } savePlaylists(pls); }
       toast(`${n} Lieder importiert ✔`);
       s.close(); mount(Library());
     } catch (e) { toast('Diese Datei ist kein SingMit-Liederbuch.'); }
@@ -143,7 +205,7 @@ function exportBook() {
   const songs = userSongs();
   const prefs = {};
   for (const s of allSongs()) { const p = store.get('pref.' + s.id, null); if (p) prefs[s.id] = p; }
-  const blob = new Blob([JSON.stringify({ app: 'SingMit', version: 1, exported: new Date().toISOString(), songs, prefs }, null, 1)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'SingMit', version: 1, exported: new Date().toISOString(), songs, prefs, playlists: getPlaylists() }, null, 1)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `SingMit-Liederbuch-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
 }
@@ -151,7 +213,7 @@ function exportBook() {
 // ======================================================================
 // Player (Karaoke)
 // ======================================================================
-function Player(id) {
+function Player(id, pl = null) {
   const entry = getSong(id);
   const song = parseSong(entry.abc);
   const prefs = prefsOf(id);
@@ -165,9 +227,15 @@ function Player(id) {
 
   const el = h('div', { class: 'player' });
   const title = h('div', { class: 'title' }, `${entry.icon || '🎵'} ${song.title}`);
+  const nextId = pl && pl.index < pl.ids.length - 1 ? pl.ids[pl.index + 1] : null;
+  const nextEntry = nextId ? getSong(nextId) : null;
+  const goSong = i => { stop(); mount(Player(pl.ids[i], { ...pl, index: i })); };
+  const nextSong = () => { if (nextEntry) goSong(pl.index + 1); };
+  const plBtn = pl ? h('button', { class: 'plchip', onclick: () => openPlaylist() }, `🎶 ${pl.index + 1}/${pl.ids.length}`) : null;
+  const btnSong = nextEntry ? h('button', { class: 'pill next-song', title: 'Nächstes Lied', onclick: e => { e.stopPropagation(); nextSong(); } }, `⏭ ${nextEntry.icon || '🎵'} ${nextEntry.title}`) : null;
   const keyInfo = h('span', {});
   const topbar = h('div', { class: 'topbar' },
-    h('button', { onclick: () => { stop(); mount(Library()); } }, '‹ Lieder'), title, keyInfo,
+    h('button', { onclick: () => { stop(); mount(Library()); } }, '‹ Lieder'), plBtn, title, keyInfo,
     h('button', { onclick: () => openLines() }, '☰ Zeilen'),
     h('button', { onclick: () => openSettings() }, '⚙️'),
     (document.fullscreenEnabled || document.webkitFullscreenEnabled) ? h('button', { onclick: toggleFs }, '⛶') : null);
@@ -185,7 +253,7 @@ function Player(id) {
   const btnDemo = h('button', { class: 'pill', onclick: () => startDemo() }, '🎧 Demo');
   const btnHide = h('button', { class: 'c', title: 'Steuerung ausblenden', onclick: e => { e.stopPropagation(); controls.classList.add('min'); } }, '👁');
   const info = h('div', { class: 'info' });
-  const controls = h('div', { class: 'controls' }, info, h('div', { class: 'spacer' }), btnStop, btnPrev, btnMain, btnEinsatz, btnNext, h('div', { class: 'spacer' }), btnDemo, btnHide);
+  const controls = h('div', { class: 'controls' }, info, h('div', { class: 'spacer' }), btnStop, btnPrev, btnMain, btnEinsatz, btnNext, h('div', { class: 'spacer' }), btnSong, btnDemo, btnHide);
   el.append(topbar, stage, controls);
 
   // ---------- Darstellung ----------
@@ -246,6 +314,7 @@ function Player(id) {
     btnMain.classList.toggle('hidden', state === 'prelude');
     btnEinsatz.classList.toggle('hidden', state !== 'prelude' || !!demo);
     btnDemo.classList.toggle('hidden', state !== 'idle' && state !== 'done');
+    if (btnSong) btnSong.classList.toggle('primary', state === 'done');
     const ord = seq.order.map(v => v + 1).join(' → ');
     info.innerHTML = `${prefs.mode === 'listen' ? '🎤 <b>Mithören</b>' : '⏱ <b>Tempo ' + Math.round(bpm()) + '</b>'}<br>${song.verses > 1 ? 'Strophen ' + ord : ''}`;
     if (state === 'idle') setMsg(disp <= 0.01 && startPos === 0 ? '' : '');
@@ -318,7 +387,9 @@ function Player(id) {
     audio.stop();
     if (follower && follower.started && prefs.keyFix == null) { prefs.lastT = follower.keyT; savePrefs(id, prefs); }
     state = 'done'; follower = null; demo = null;
-    setMsg('🎉 Super gesungen!');
+    if (nextEntry) setMsg(`🎉 Super gesungen!<small>Als Nächstes: ${nextEntry.icon || '🎵'} ${esc(nextEntry.title)} – tippe ⏭</small>`);
+    else if (pl) setMsg('🎉 Super gesungen!<small>Das war das letzte Lied der Playlist.</small>');
+    else setMsg('🎉 Super gesungen!');
     prevL.innerHTML = curL.innerHTML = nextL.innerHTML = ''; ball.classList.add('hidden'); verseTag.textContent = '';
     rendered = -1;
     updateUi(); unlockScreen();
@@ -407,6 +478,15 @@ function Player(id) {
     const c = list.querySelector('.cur'); if (c) c.scrollIntoView({ block: 'center' });
   }
 
+  function openPlaylist() {
+    const list = h('div', { class: 'linelist' });
+    pl.ids.forEach((sid, i) => {
+      const s = getSong(sid);
+      list.append(h('button', { class: i === pl.index ? 'cur' : '', onclick: () => { sh.close(); if (i !== pl.index) goSong(i); } }, `${i + 1}. ${s.icon || '🎵'} ${s.title}`));
+    });
+    const sh = sheet(`🎶 ${pl.name}`, list);
+  }
+
   function openSettings() {
     const body = h('div', {});
     const draw = () => {
@@ -468,6 +548,8 @@ function Player(id) {
   function onKey(e) {
     if (document.querySelector('.sheet-bg')) return;
     const k = e.key;
+    if (state === 'done' && nextEntry && [' ', 'Enter', 'ArrowRight', 'PageDown', 'ArrowDown'].includes(k)) { e.preventDefault(); nextSong(); return; }
+    if ((k === 'n' || k === 'N') && nextEntry) { nextSong(); return; }
     if (k === ' ' || k === 'Enter') { e.preventDefault(); if (state === 'prelude') einsatz(); else if (state === 'idle' || state === 'done') start(); }
     else if (k === 'ArrowRight' || k === 'PageDown' || k === 'ArrowDown') { e.preventDefault(); stepLine(1); }
     else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'ArrowUp') { e.preventDefault(); stepLine(-1); }
