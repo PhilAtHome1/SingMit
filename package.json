@@ -1,0 +1,21 @@
+{
+  "name": "singmit",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test/quick.js",
+    "build": "node build.mjs",
+    "sim": "node test/sim.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@fontsource/andika": "^5.3.1",
+    "abcjs": "^6.7.3",
+    "esbuild": "^0.28.2"
+  },
+  "type": "module"
+}

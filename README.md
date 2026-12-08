@@ -1,0 +1,78 @@
+# 🎤 SingMit – Karaoke für die Volksschule
+
+SingMit zeigt den Liedtext groß am Beamer und markiert Silbe für Silbe, wo gerade gesungen wird.
+Die Musik kommt **live von Musikern** (Gitarre, Flöte, Klavier, …): Das iPad hört über das Mikrofon zu
+und erkennt selbst, an welcher Stelle des Liedes ihr seid – auch wenn schneller, langsamer oder in
+einer anderen Tonart gespielt wird.
+
+Läuft im Browser auf **iPad (Safari)**, **Windows-Laptop (Edge/Chrome)** und jedem anderen Gerät – auch offline.
+
+## So wird gesungen
+
+1. Lied antippen.
+2. **▶** drücken – SingMit hört zu, während die Musiker das **Vorspiel** spielen (und erkennt dabei die Tonart).
+3. Wenn die Kinder anfangen zu singen: **„🎤 Einsatz!“** tippen. Ab dann läuft die Markierung von selbst mit.
+4. Springen: **⏪ ⏩** (eine Zeile) oder **☰ Zeilen** (direkt zu einer Zeile tippen). **⏹** = Stopp, zurück zum Anfang.
+5. **⚙️** im Lied: Strophen und ihre Reihenfolge, Tempo, Tonart fest einstellen, Schriftgröße, helles Design.
+6. **👁** blendet die Steuerleiste für den Beamer aus (antippen holt sie zurück).
+
+Tastatur oder Presenter-Fernbedienung: Leertaste = Start/Einsatz, ← → bzw. Bild↑ Bild↓ = Zeile, Esc = Stopp, F = Vollbild.
+
+**🎧 Demo:** Spielt eine künstliche Aufführung (Gitarre, Flöte, Kinderstimmen, in einer zufälligen Tonart) ab –
+zum Ausprobieren ohne Musiker.
+
+**Ohne Mikrofon:** In den Lied-Einstellungen „⏱ Festes Tempo“ wählen – dann läuft die Markierung im eingestellten Tempo.
+
+## Neue Lieder hinzufügen
+
+„➕ Lied hinzufügen“ → Notenblatt als **PDF oder Foto** wählen. Zwei Wege:
+
+- **🆓 Kostenlos über claude.ai:** Der Knopf kopiert einen fertigen Auftrag. Bei claude.ai das Notenblatt anhängen,
+  den Text einfügen, senden – die Antwort in das Notenfeld von SingMit einfügen.
+- **✨ Automatisch:** Mit einem eigenen Claude-API-Schlüssel (in den Einstellungen) erledigt SingMit das selbst
+  (wenige Cent pro Lied).
+
+Danach immer kurz **prüfen** (Vorschau mit Noten und Text je Strophe, „🔊 Probe hören“) und **💾 Speichern**.
+Die Lieder werden in [ABC-Notation](https://abcnotation.com/) gespeichert: eine Notenzeile = eine Karaoke-Zeile,
+darunter je Strophe eine `w:`-Zeile mit Sil-ben. Akkorde (`"G7"`) helfen der Erkennung sehr.
+
+## Vertretung / zweites Gerät
+
+Die Lieder liegen **nur auf dem jeweiligen Gerät**. Für die Kollegin am Windows-Laptop:
+⚙️ Einstellungen → **„⬇️ Liederbuch sichern“** → die Datei per Mail/USB weitergeben →
+dort dieselbe Webadresse öffnen → **„⬆️ Liederbuch öffnen“**. Kein Konto, kein Passwort nötig.
+
+## Datenschutz
+
+- Das Mikrofon wird **nur auf dem Gerät** ausgewertet (Tonhöhen-Analyse im Browser). Es wird **nichts aufgenommen,
+  gespeichert oder verschickt**.
+- Es gibt keinen eigenen Server, keine Konten, kein Tracking. Die Webseite wird nur als Dateien ausgeliefert.
+- Nur beim *automatischen* Liedimport wird das Notenblatt (nicht Ton, keine Kinderdaten) an Claude (Anthropic) geschickt.
+
+## Kostenlos veröffentlichen (Hosting)
+
+SingMit braucht keinen Server – nur kostenloses „statisches Hosting“ mit https (nötig für das Mikrofon).
+
+**Empfohlen: GitHub Pages (schon eingerichtet).** Bei jedem Update auf `main` baut GitHub die App automatisch.
+Einmalig einschalten: im Repository auf GitHub **Settings → Pages → Build and deployment → Source: „GitHub Actions“**.
+Danach ist SingMit erreichbar unter: **https://philathome1.github.io/singmit/**
+
+Alternativen (ebenfalls gratis): **Cloudflare Pages** („Direct Upload“) oder **Netlify** („Deploy manually“) –
+dort einfach den Ordner `dist` hochladen.
+
+**Auf dem iPad als App:** Adresse in Safari öffnen → Teilen-Knopf → **„Zum Home-Bildschirm“**. Danach startet SingMit
+im Vollbild und funktioniert auch, wenn das WLAN kurz weg ist. Beamer per Adapter/AirPlay anschließen (Bildschirm spiegeln).
+
+## Für Entwickler
+
+```bash
+npm install
+npm test        # Lieder prüfen + kurze Mithör-Simulation
+npm run sim     # ausführliche Simulation (Tonarten, Tempo, Rauschen)
+npm run build   # baut die App nach dist/
+```
+
+Aufbau: `src/song.js` (ABC → Noten/Silben/Zeilen), `src/chroma.js` (Tonklassen-Analyse),
+`src/follower.js` (Partikelfilter über Position, Tempo und Tonart), `src/perf.js` (synthetische Aufführung
+für Demo und Tests), `src/app.js` (Oberfläche), `src/importer.js` (Notenblatt-Import mit Claude).
+Beispiellieder in `src/songs.js` (traditionell, gemeinfrei).
