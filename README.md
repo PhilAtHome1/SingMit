@@ -55,7 +55,7 @@ SingMit braucht keinen Server – nur kostenloses „statisches Hosting“ mit h
 
 **Empfohlen: GitHub Pages (schon eingerichtet).** Bei jedem Update auf `main` baut GitHub die App automatisch.
 Einmalig einschalten: im Repository auf GitHub **Settings → Pages → Build and deployment → Source: „GitHub Actions“**.
-Danach ist SingMit erreichbar unter: **https://philathome1.github.io/singmit/**
+Danach ist SingMit erreichbar unter: **https://philathome1.github.io/SingMit/**
 
 Alternativen (ebenfalls gratis): **Cloudflare Pages** („Direct Upload“) oder **Netlify** („Deploy manually“) –
 dort einfach den Ordner `dist` hochladen.
