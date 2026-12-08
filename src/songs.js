@@ -104,4 +104,24 @@ w: Nimm, du brauchst nicht Gän-se-bra-ten,
 w: mit dem Schieß-ge-wehr.
 w: mit der Maus vor-lieb.
 `},
+  {
+    // Gebet, ökumenische Fassung – nur Text (ohne Noten): Weitertippen oder einmal Einlernen
+    id: 'bsp-vaterunser', icon: '🙏', builtin: true, type: 'text', title: 'Vater unser',
+    text: `Vater unser im Himmel,
+geheiligt werde dein Name.
+Dein Reich komme.
+Dein Wille geschehe,
+wie im Himmel, so auf Erden.
+
+Unser tägliches Brot gib uns heute.
+Und vergib uns unsere Schuld,
+wie auch wir vergeben unsern Schuldigern.
+Und führe uns nicht in Versuchung,
+sondern erlöse uns von dem Bösen.
+
+Denn dein ist das Reich
+und die Kraft und die Herrlichkeit
+in Ewigkeit.
+Amen.
+`},
 ];

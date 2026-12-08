@@ -1,5 +1,6 @@
 import { parseSong, makeSequence, locate } from '../src/song.js';
-import { EXAMPLE_SONGS } from '../src/songs.js';
+import { EXAMPLE_SONGS as ALL_SONGS } from '../src/songs.js';
+const EXAMPLE_SONGS = ALL_SONGS.filter(s => s.abc);
 import { ChromaExtractor } from '../src/chroma.js';
 import { Follower } from '../src/follower.js';
 import { renderPerformance } from '../src/perf.js';

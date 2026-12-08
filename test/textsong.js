@@ -24,3 +24,5 @@ for (let k = 0; k < 4; k++) {
 assert.throws(() => parseTextSong('   \n\n'));
 assert.equal(extractLyrics('Gern!\n```\nT: X\nHallo\n```'), 'T: X\nHallo\n');
 console.log('textsong: ok');
+import { EXAMPLE_SONGS } from '../src/songs.js';
+for (const ex of EXAMPLE_SONGS.filter(e => e.type === 'text')) { const t = parseTextSong(ex.text, ex.title); console.log(`✔ ${t.title} (nur Text, ${t.lines.length} Zeilen, ${t.blocks.length} Teile)`); }
