@@ -5,7 +5,7 @@ import { Follower } from './follower.js';
 import { AudioInput } from './audio.js';
 import { renderPerformance } from './perf.js';
 import { importWithClaude, IMPORT_PROMPT, extractAbc, LYRICS_PROMPT, extractLyrics } from './importer.js';
-import { parseTextSong, RefRecorder, refModel, refToPos, posToRef } from './textsong.js';
+import { parseTextSong, looksLikeChordText, RefRecorder, refModel, refToPos, posToRef } from './textsong.js';
 import { critter, critterFor, foundCritters, CRITTER_IDS } from './critters.js';
 
 // ---------- Speicher (nur lokal auf diesem Gerät) ----------
@@ -795,6 +795,7 @@ function Editor(id) {
   let timer = 0;
   ta.addEventListener('input', () => {
     if (/```/.test(ta.value)) { try { ta.value = extractAbc(ta.value); } catch (e) { } }
+    if (looksLikeChordText(ta.value)) { takeChordText(); return; }
     clearTimeout(timer); timer = setTimeout(preview, 350);
   });
   textTa.addEventListener('input', () => {
@@ -803,6 +804,17 @@ function Editor(id) {
   });
   titleIn.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(previewText, 300); });
   setTimeout(() => setKind(kind), 0);
+
+  // Liedtext mit Akkorden, aber ohne Noten (z.B. aus einem Liederbuch) -> als "Nur Text" übernehmen
+  function takeChordText() {
+    const src = ta.value;
+    ta.value = existing && existing.abc ? existing.abc : TEMPLATE;
+    textTa.value = src;
+    const tm = /^\s*T:\s*(.+)$/m.exec(src);
+    if (tm) titleIn.value = tm[1].trim();
+    setKind('text');
+    toast('Das ist Liedtext mit Akkorden, aber ohne Noten – ich habe ihn als „Nur Text“-Lied übernommen.', 6000);
+  }
 
   function preview() {
     check.innerHTML = ''; lyricsPrev.innerHTML = '';
@@ -830,7 +842,8 @@ function Editor(id) {
     let song;
     try { song = parseTextSong(textTa.value, titleIn.value.trim() || 'Neues Lied'); }
     catch (e) { tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Bitte den Liedtext eintippen oder einfügen.')); return null; }
-    tcheck.append(h('div', { class: 'msg ok' }, `✔ „${song.title}“ · ${song.lines.length} Zeilen · ${song.blocks.length} ${song.blocks.length > 1 ? 'Teile' : 'Teil'}`));
+    tcheck.append(h('div', { class: 'msg ok' }, `✔ „${titleIn.value.trim() || song.title}“ · ${song.lines.length} Zeilen · ${song.blocks.length} ${song.blocks.length > 1 ? 'Teile' : 'Teil'}`));
+    if (song.hasChords) tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Akkorde und ABC-Angaben (T:, K:, [V:1], |) wurden erkannt – am Beamer steht nur der Text.'));
     if (!titleIn.value.trim() && song.title === 'Neues Lied') tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Bitte noch einen Titel eingeben.'));
     const long = song.lines.filter(l => l.last - l.first + 1 > 9).map(l => l.index + 1);
     if (long.length) tcheck.append(h('div', { class: 'msg info' }, `ℹ️ Zeile ${long.join(', ')} ist sehr lang – am Beamer besser lesbar, wenn du sie teilst.`));

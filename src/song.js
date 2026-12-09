@@ -158,7 +158,7 @@ export function buildTemplates(song) {
 }
 
 // Tonklassen-Profil des ganzen Liedes (für die Tonart-Erkennung im Vorspiel)
-function songProfile(song) {
+export function songProfile(song) {
   const p = new Float32Array(12);
   for (const n of song.notes) {
     if (n.chord) {

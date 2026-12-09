@@ -1,5 +1,6 @@
 // Lieder nur mit Text (ohne Noten) + "Einlernen" (Klang-Fingerabdruck statt Noten)
 import { centerNorm } from './chroma.js';
+import { parseChord, songProfile } from './song.js';
 
 // grobe Silbenzahl eines deutschen Wortes (Vokalgruppen)
 export function syllableCount(word) {
@@ -7,24 +8,68 @@ export function syllableCount(word) {
   return Math.max(1, m ? m.length : 1);
 }
 
+const HEADER = /^\s*([XTCMLKVQRNSZPIOBDGHFUW]):\s*(.*)$/; // ABC-Kopfzeilen (X:, T:, K:, V: …)
+const NOTE_LETTERS = /^[A-Ga-gzxyZ]+$/;
+
+// Ist das ABC-artiger Text OHNE Noten (Akkorde in "…" vor Wörtern, z.B. aus Liederbüchern)?
+export function looksLikeChordText(src) {
+  src = String(src || '');
+  if (/^\s*w:/m.test(src)) return false; // echte ABC-Notation mit Notenzeilen + Text
+  let body = 0, wordy = 0, chords = 0;
+  for (const raw of src.split(/\r?\n/)) {
+    if (!raw.trim() || /^\s*%/.test(raw) || HEADER.test(raw)) continue;
+    body++;
+    if (/"[^"]*"/.test(raw)) chords++;
+    const letters = raw.replace(/\[[A-Za-z]:[^\]]*\]/g, ' ').replace(/"[^"]*"/g, ' ').match(/[A-Za-zÄÖÜäöüß]+/g) || [];
+    if (letters.length && letters.filter(w => !NOTE_LETTERS.test(w)).length >= letters.length / 2) wordy++;
+  }
+  return body > 0 && wordy >= body * 0.6 && chords > 0;
+}
+
 // Text -> Lied-Modell (gleiche Form wie bei Noten-Liedern: notes = Wörter, lines = Zeilen)
-// Leerzeilen trennen Strophen/Abschnitte. Eine Zeile "T: Titel" am Anfang ist erlaubt.
+// - Leerzeilen (und Kommentarzeilen "% Refrain") trennen Strophen/Abschnitte.
+// - "T: Titel" und andere ABC-Kopfzeilen sind erlaubt; [V:1], | und || werden ignoriert.
+// - Akkorde in Anführungszeichen ("C" "Am") gelten ab dem folgenden Wort; stehen mehrere
+//   hintereinander, werden sie auf die folgenden Wörter verteilt.
 export function parseTextSong(text, fallbackTitle = 'Ohne Titel') {
-  let title = fallbackTitle;
+  let title = null, keyRoot = 0;
   const rawLines = String(text || '').replace(/\r/g, '').split('\n');
   const notes = [], lines = [], blocks = [];
-  let t = 0, block = -1, prevBlank = true;
-  for (let raw of rawLines) {
-    const tm = /^\s*T:\s*(.+)$/.exec(raw);
-    if (tm && !lines.length) { title = tm[1].trim(); continue; }
-    const line = raw.trim();
-    if (!line) { prevBlank = true; continue; }
+  let t = 0, block = -1, prevBlank = true, cur = null, hasChords = false;
+  for (const raw of rawLines) {
+    if (/^\s*%/.test(raw)) { prevBlank = true; continue; }
+    const hm = HEADER.exec(raw);
+    if (hm) {
+      if (hm[1] === 'T' && !title) title = hm[2].trim();
+      if (hm[1] === 'K') { const c = parseChord(hm[2].trim().split(/\s/)[0]); if (c) keyRoot = c.pcs.includes((c.root + 3) % 12) ? (c.root + 3) % 12 : c.root; }
+      continue;
+    }
+    // Wörter und Akkorde einer Zeile
+    const groups = [{ chords: [], words: [] }];
+    let pend = [];
+    const re = /"([^"]*)"|(\S+)/g;
+    const clean = raw.replace(/\[[A-Za-z]:[^\]]*\]/g, ' ');
+    for (let m; (m = re.exec(clean));) {
+      if (m[1] != null) { const c = parseChord(m[1]); if (c) pend.push(c); continue; }
+      const w = m[2].replace(/^[|:\[\]]+|[|:\[\]]+$/g, '');
+      if (!w) continue;
+      const g = groups[groups.length - 1];
+      if (/^[–—-]+$/.test(w)) { if (g.words.length) g.words[g.words.length - 1] += ' ' + w; continue; } // Gedankenstrich ans vorige Wort
+      if (pend.length) { groups.push({ chords: pend, words: [w] }); pend = []; } else g.words.push(w);
+    }
+    const words = [];
+    for (const g of groups) {
+      g.words.forEach((w, i) => {
+        if (g.chords.length) { cur = g.chords[Math.min(g.chords.length - 1, Math.floor(i * g.chords.length / g.words.length))]; hasChords = true; }
+        words.push({ w, chord: cur });
+      });
+    }
+    if (!words.length) { if (!raw.trim()) prevBlank = true; continue; }
     if (prevBlank) { block++; blocks.push({ first: lines.length }); prevBlank = false; }
-    const words = line.split(/\s+/).filter(Boolean);
     const L = { index: lines.length, start: t, first: notes.length, block };
-    for (const w of words) {
+    for (const { w, chord } of words) {
       const d = syllableCount(w);
-      notes.push({ t, d, midi: null, rest: false, chord: null, line: L.index, lyric: [{ text: w, hyphen: false }] });
+      notes.push({ t, d, midi: null, rest: false, chord, line: L.index, lyric: [{ text: w, hyphen: false }] });
       t += d;
     }
     t += 1; // kleine Atempause am Zeilenende
@@ -32,7 +77,9 @@ export function parseTextSong(text, fallbackTitle = 'Ohne Titel') {
     lines.push(L);
   }
   if (!lines.length) throw new Error('Kein Text gefunden');
-  return { title, textOnly: true, bpm: 120, beatsPerBar: 4, notes, lines, verses: 1, total: t, keyRoot: 0, blocks, profile: new Float32Array(12) };
+  const song = { title: title || fallbackTitle, textOnly: true, hasChords, bpm: 120, beatsPerBar: 4, notes, lines, verses: 1, total: t, keyRoot, blocks };
+  song.profile = songProfile(song);
+  return song;
 }
 
 // ---------- Einlernen: Chroma-Frames + Zeitpunkte der Zeilenwechsel ----------

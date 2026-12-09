@@ -32,3 +32,32 @@ const withBlanks = parseSong(`X:1\nT:Leer\n\nM:4/4\nL:1/4\nK:C\n\n"C"C D E F | G
 assert.equal(withBlanks.lines.length, 2);
 assert.equal(lineSyllables(withBlanks, 1, 0).length, 5);
 console.log('Leerzeilen in Noten: ok');
+// Liedtext mit Akkorden im ABC-Stil, aber ohne Noten (selbst ausgedachtes Beispiel)
+import { looksLikeChordText } from '../src/textsong.js';
+const chordSrc = `X:1
+T:Testlied mit Akkorden
+C:Niemand
+M:C|
+L:1/4
+K:G
+% Refrain
+V:1
+[V:1] "G" Helle Lichter, frohe Leute,
+| "G" "Em" wir singen heute, wir singen gern,
+| "C" "D" "G" alle zusammen nah und fern. ||
+% Strophe 1
+[V:1] "G" Kommst du mit? – "Em" sing mit uns
+| "C" "D" "G" klatsch dazu – sing mit uns ||`;
+assert.ok(looksLikeChordText(chordSrc));
+for (const ex of EXAMPLE_SONGS.filter(e => e.abc)) assert.ok(!looksLikeChordText(ex.abc), ex.id);
+assert.ok(!looksLikeChordText('Nur ein Text\nohne Akkorde'));
+const cs = parseTextSong(chordSrc);
+assert.equal(cs.title, 'Testlied mit Akkorden');
+assert.equal(cs.keyRoot, 7);
+assert.ok(cs.hasChords);
+assert.equal(cs.lines.length, 5);
+assert.deepEqual(cs.blocks.map(b => b.first), [0, 3]);
+assert.deepEqual(lineSyllables(cs, 3, 0).map(x => x.text), ['Kommst', 'du', 'mit? –', 'sing', 'mit', 'uns']);
+assert.deepEqual(lineSyllables(cs, 1, 0).map(x => x.text), ['wir', 'singen', 'heute,', 'wir', 'singen', 'gern,']);
+assert.equal(cs.notes[cs.lines[3].first + 3].chord.root, 4); // "sing" -> Em
+console.log('Akkord-Text ohne Noten: ok');
