@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test/quick.js && node test/textsong.js && node test/learn.js quick",
+    "test": "node test/quick.js && node test/textsong.js && node test/musicxml.js && node test/learn.js quick",
     "build": "node build.mjs",
     "sim": "node test/sim.js"
   },
@@ -17,5 +17,8 @@
     "abcjs": "^6.7.3",
     "esbuild": "^0.28.2"
   },
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "@xmldom/xmldom": "^0.9.12"
+  }
 }

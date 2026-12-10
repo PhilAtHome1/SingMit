@@ -55,9 +55,24 @@ const cs = parseTextSong(chordSrc);
 assert.equal(cs.title, 'Testlied mit Akkorden');
 assert.equal(cs.keyRoot, 7);
 assert.ok(cs.hasChords);
-assert.equal(cs.lines.length, 5);
-assert.deepEqual(cs.blocks.map(b => b.first), [0, 3]);
+assert.equal(cs.lines.length, 8); // Refrain, Strophe 1, Refrain
+assert.deepEqual(cs.blocks.map(b => b.label), ['Refrain', 'Strophe 1', 'Refrain']);
+assert.deepEqual(cs.blocks.map(b => b.first), [0, 3, 5]);
 assert.deepEqual(lineSyllables(cs, 3, 0).map(x => x.text), ['Kommst', 'du', 'mit? –', 'sing', 'mit', 'uns']);
 assert.deepEqual(lineSyllables(cs, 1, 0).map(x => x.text), ['wir', 'singen', 'heute,', 'wir', 'singen', 'gern,']);
 assert.equal(cs.notes[cs.lines[3].first + 3].chord.root, 4); // "sing" -> Em
 console.log('Akkord-Text ohne Noten: ok');
+
+// Refrains: automatisch nach jeder Strophe, Verweise im Text, eigene Reihenfolge
+const t1 = parseTextSong('1. Erste Strophe hier\nnoch eine Zeile\n\nRefrain:\nSing mit uns\nla la la\n\n2. Zweite Strophe hier\nnoch eine Zeile');
+assert.deepEqual(t1.blocks.map(b => b.label), ['Strophe 1', 'Refrain', 'Strophe 2', 'Refrain']);
+assert.deepEqual(lineSyllables(t1, 0, 0).map(x => x.text), ['Erste', 'Strophe', 'hier']);
+assert.equal(t1.lines.length, 8);
+const t2 = parseTextSong('Refrain: Sing mit uns\nla la la\n\nStrophe 1\nEins eins\n\nRefrain\n\nStrophe 2\nZwei zwei\n');
+assert.deepEqual(t2.blocks.map(b => b.short), ['R', '1', 'R', '2']); // Verweis "Refrain" = genau so wie im Text
+const t3 = parseTextSong('Eins\n\nZwei\n\nDrei');
+assert.deepEqual(t3.blocks.map(b => b.label), ['Teil 1', 'Teil 2', 'Teil 3']);
+const t4 = parseTextSong('% Refrain\nSing mit\n% Strophe 1\nEins\n% Strophe 2\nZwei', 'x', [1, 0, 2, 0, 0]);
+assert.deepEqual(t4.blocks.map(b => b.short), ['1', 'R', '2', 'R', 'R']);
+assert.deepEqual(parseTextSong('% Refrain\nSing mit\n% Strophe 1\nEins\n% Strophe 2\nZwei').blocks.map(b => b.short), ['R', '1', 'R', '2', 'R']);
+console.log('Refrains: ok');

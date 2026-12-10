@@ -43,6 +43,20 @@ Im Lied schaut ein Monster unten links über die Steuerleiste und tanzt, wenn da
 
 ## Neue Lieder hinzufügen
 
+**Am zuverlässigsten: MusicXML.** Ein Notenblatt-Programm wandelt PDF/Foto in eine MusicXML-Datei
+(`.musicxml` oder `.mxl`) um, dort kann man Erkennungsfehler direkt in den Noten korrigieren. In SingMit:
+„➕ Lied hinzufügen“ → „🎼 Noten + Text“ → „📷 Datei wählen“ → MusicXML-Datei. Sie wird sofort, kostenlos und
+ohne Internet übernommen (Melodie, Text aller Strophen, Akkorde, Tonart, Takt, Tempo, Zeilen; Wiederholungen
+werden ausgeschrieben). Programme, die MusicXML liefern:
+
+- **MuseScore** (kostenlos, Windows/Mac/Linux): Noten bearbeiten, „Datei → Exportieren → MusicXML“.
+  PDF-Import über musescore.com („PDF importieren“, kostenloses Konto).
+- **Audiveris** (kostenlos, Open Source, Windows/Mac/Linux): Noten-Erkennung aus sauberen PDFs.
+- **PlayScore 2**, **ScanScore**, **Newzik** u.a. (Apps, z.T. kostenpflichtig): Notenblatt mit dem iPad/Handy fotografieren.
+- Viele Lieder gibt es schon fertig als MusicXML oder ABC (z.B. auf abcnotation.com).
+
+Andere Wege:
+
 „➕ Lied hinzufügen“ → Notenblatt als **PDF oder Foto** wählen. Zwei Wege:
 
 - **🆓 Kostenlos über claude.ai:** Der Knopf kopiert einen fertigen Auftrag. Bei claude.ai das Notenblatt anhängen,
@@ -69,7 +83,12 @@ Im Lied gibt es dann drei Modi (⚙️):
 - **🎤 Mithören:** Danach folgt SingMit bei diesem Lied von selbst – auch wenn schneller, langsamer oder in einer
   anderen Tonart gespielt wird.
 
-Ändert man später die Zeilen, muss das Lied neu eingelernt werden. Das Eingelernte wird mit dem Liederbuch gesichert.
+**Refrain:** Steht vor einem Abschnitt „Refrain“ (oder `% Refrain`, „Kehrvers“), wiederholt SingMit ihn automatisch
+nach jeder Strophe. Steht im Text nur „Refrain“ als Verweis, wird genau dort wiederholt. Die Reihenfolge der Teile
+lässt sich im Lied unter ⚙️ frei einstellen. Auch Liedtext mit Akkorden im ABC-Stil (`"C" Ein Stern …`, `% Strophe 1`)
+wird verstanden – am Beamer erscheint nur der Text.
+
+Ändert man später die Zeilen, muss das Lied neu eingelernt werden. Das gilt auch, wenn man die Reihenfolge der Teile ändert. Das Eingelernte wird mit dem Liederbuch gesichert.
 
 ## Vertretung / zweites Gerät
 

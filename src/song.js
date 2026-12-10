@@ -51,6 +51,7 @@ export function parseSong(abc) {
   const notes = [];
   const lines = [];
   let t = 0, chord = null, lastMidi = null, verses = 1, keyRoot = 0;
+  let tripMul = 1, tripLeft = 0; // Triolen
   for (const l of tune.lines) {
     if (!l.staff || !l.staff[0]) continue;
     const st = l.staff[0];
@@ -62,7 +63,9 @@ export function parseSong(abc) {
     const line = { index: lines.length, start: t, first: notes.length };
     for (const e of voice) {
       if (e.el_type !== 'note') continue;
-      const d = (e.duration || 0) * 4; // in Vierteln
+      if (e.startTriplet) { tripMul = e.tripletMultiplier || 2 / 3; tripLeft = e.tripletR || e.startTriplet; }
+      let d = (e.duration || 0) * 4; // in Vierteln
+      if (tripLeft > 0 && d > 0) { d *= tripMul; tripLeft--; }
       if (d <= 0) continue; // Vorschlagsnoten
       if (e.chord) {
         for (const c of e.chord) {

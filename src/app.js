@@ -5,6 +5,7 @@ import { Follower } from './follower.js';
 import { AudioInput } from './audio.js';
 import { renderPerformance } from './perf.js';
 import { importWithClaude, IMPORT_PROMPT, extractAbc, LYRICS_PROMPT, extractLyrics } from './importer.js';
+import { readMusicXmlFile, parseMusicXml, isMusicXmlName } from './musicxml.js';
 import { parseTextSong, looksLikeChordText, RefRecorder, refModel, refToPos, posToRef } from './textsong.js';
 import { critter, critterFor, foundCritters, CRITTER_IDS } from './critters.js';
 
@@ -40,9 +41,16 @@ function saveSong(entry) {
   store.set('songs', list);
 }
 // Lied-Modell laden: mit Noten (ABC) oder nur Text
-function loadModel(entry) { return entry.type === 'text' ? parseTextSong(entry.text, entry.title) : parseSong(entry.abc); }
+function loadModel(entry) { return entry.type === 'text' ? parseTextSong(entry.text, entry.title, prefsOf(entry.id).order) : parseSong(entry.abc); }
 // eingelernter Klang-Fingerabdruck (nur gültig, wenn die Zeilenzahl passt)
-function getRef(id, song) { const r = store.get('ref.' + id, null); return r && (!song || r.lineTimes.length === song.lines.length) ? r : null; }
+function getRef(id, song) {
+  const r = store.get('ref.' + id, null);
+  if (!r || !song) return r;
+  // passt nur zu genau dieser Zeilenzahl und Reihenfolge der Teile
+  if (r.lineTimes.length !== song.lines.length) return null;
+  if (r.order && song.order && r.order.join() !== song.order.join()) return null;
+  return r;
+}
 function getPlaylists() { return store.get('playlists', []); }
 function savePlaylists(list) { store.set('playlists', list); }
 const prefsOf = id => Object.assign({ order: null, mode: 'listen', bpm: null, keyFix: null, lastT: null }, store.get('pref.' + id, {}));
@@ -251,7 +259,7 @@ function exportBook() {
 // ======================================================================
 function Player(id, pl = null) {
   const entry = getSong(id);
-  const song = loadModel(entry);
+  let song = loadModel(entry);
   const isText = !!song.textOnly;
   let ref = isText ? getRef(id, song) : null;
   let rec = null; // RefRecorder beim Einlernen
@@ -259,9 +267,9 @@ function Player(id, pl = null) {
   // Modus: Noten-Lieder listen|tempo; Text-Lieder manual|learn|listen (listen nur wenn eingelernt)
   const mode = () => !isText ? (prefs.mode === 'tempo' ? 'tempo' : 'listen')
     : prefs.mode === 'learn' ? 'learn' : (prefs.mode === 'listen' && ref ? 'listen' : 'manual');
-  let seq = makeSequence(song, prefs.order);
+  let seq = makeSequence(song, isText ? null : prefs.order);
   const bpm = () => prefs.bpm || song.bpm;
-  const nLines = song.lines.length;
+  let nLines = song.lines.length;
 
   let state = 'idle'; // idle | prelude | countin | run | done
   let disp = 0, startPos = 0, follower = null, demo = null, backTimer = 0, rendered = null, lastNote = -1, countT = 0;
@@ -324,7 +332,7 @@ function Player(id, pl = null) {
       const v = seq.lineStarts[g].verse;
       if (isText) {
         const b = song.lines[loc.line].block;
-        verseTag.innerHTML = song.blocks.length > 1 ? song.blocks.map((_, k) => `<span class="vchip${k === b ? ' on' : k < b ? ' done' : ''}">${k === b ? 'Teil ' : ''}${k + 1}</span>`).join('') : '';
+        verseTag.innerHTML = song.blocks.length > 1 ? song.blocks.map((bl, k) => `<span class="vchip${k === b ? ' on' : k < b ? ' done' : ''}">${k === b ? esc(bl.label) : esc(bl.short)}</span>`).join('') : '';
       } else verseTag.innerHTML = seq.order.length > 1 ? seq.order.map((vv, k) => `<span class="vchip${k === loc.pass ? ' on' : k < loc.pass ? ' done' : ''}">${k === loc.pass ? 'Strophe ' : ''}${vv + 1}</span>`).join('') : '';
     }
     const highlight = (!isText || mode() === 'listen') && state !== 'prelude' && (state === 'run' || state === 'done' || (state === 'idle' && disp > startPos + 0.01));
@@ -505,6 +513,7 @@ function Player(id, pl = null) {
       return;
     }
     const r = rec.finish(); rec = null;
+    r.order = song.order;
     store.set('ref.' + id, r); ref = r;
     prefs.mode = 'listen'; savePrefs(id, prefs);
     finish();
@@ -565,7 +574,7 @@ function Player(id, pl = null) {
     const cur = currentLineIdx();
     seq.lineStarts.forEach((ls, k) => {
       if (ls.line === 0 && song.verses > 1) list.append(h('div', { class: 'vh' }, `Strophe ${ls.verse + 1}`));
-      if (isText && song.blocks.length > 1) { const b = song.blocks.findIndex(x => x.first === ls.line); if (b >= 0) list.append(h('div', { class: 'vh' }, `Teil ${b + 1}`)); }
+      if (isText && song.blocks.length > 1) { const b = song.blocks.findIndex(x => x.first === ls.line); if (b >= 0) list.append(h('div', { class: 'vh' }, song.blocks[b].label)); }
       const txt = lineSyllables(song, ls.line, ls.verse);
       const words = groupWords(txt).map(w => w.map(s => s.text).join('')).join(' ') || '♪ ♪ ♪';
       list.append(h('button', { class: k === cur ? 'cur' : '', onclick: () => { jumpTo(k); s.close(); } }, words));
@@ -633,6 +642,7 @@ function Player(id, pl = null) {
           learn: 'Einmal einlernen: Die Musiker spielen das Lied, du tippst „Einsatz!“ und dann bei jeder neuen Zeile ⏩. SingMit merkt sich dabei nur einen Klang-Fingerabdruck (keine Aufnahme). Danach hört es bei diesem Lied selbst mit.',
           listen: 'SingMit hört zu und folgt den Musikern – anhand des Eingelernten. Tempo und Tonart dürfen sich ändern.',
         }[m]),
+        song.base.parts.length > 1 ? partsOrder() : null,
         ref ? h('p', {}, `🎓 Eingelernt am ${new Date(ref.learned).toLocaleDateString('de-AT')}. `,
           h('button', { class: 'chip', onclick: () => { if (!confirm('Eingelerntes löschen?')) return; store.del('ref.' + id); ref = null; if (prefs.mode === 'listen') prefs.mode = 'manual'; commit(); } }, '🗑 Eingelerntes löschen'))
           : h('p', {}, '„Mithören“ geht, sobald das Lied einmal eingelernt wurde.'),
@@ -643,11 +653,27 @@ function Player(id, pl = null) {
           h('button', { class: 'chip' + (settings.upper ? ' on' : ''), onclick: () => { settings.upper = !settings.upper; saveSettings(); draw(); } }, 'GROSS'),
           h('button', { class: 'chip' + (settings.light ? ' on' : ''), onclick: () => { settings.light = !settings.light; saveSettings(); draw(); } }, 'Hell')));
     }
+    // Reihenfolge der Teile (Refrain, Strophen) – wie die Strophen-Reihenfolge bei Noten-Liedern
+    function partsOrder() {
+      const parts = song.base.parts, ord = song.order;
+      const stored = store.get('ref.' + id, null);
+      const learnedOther = stored && stored.order && stored.order.join() !== ord.join();
+      return h('div', {},
+        h('h3', {}, 'Reihenfolge der Teile'),
+        h('p', {}, 'So wird gesungen (antippen = entfernen):'),
+        h('div', { class: 'row' }, ord.map((pi, i) => h('button', { class: 'chip on', title: 'entfernen', onclick: () => { const o = ord.slice(); o.splice(i, 1); setOrder(o.length ? o : null); } }, `${parts[pi].label} ✕`))),
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          parts.map((p, pi) => h('button', { class: 'chip', onclick: () => setOrder([...(prefs.order || ord), pi]) }, `+ ${p.label}`)),
+          h('button', { class: 'chip', onclick: () => setOrder(null) }, parts.some(p => p.refrain) ? 'Standard (Refrain nach jeder Strophe)' : 'Standard'),
+          h('button', { class: 'chip', onclick: () => setOrder([]) }, 'leeren')),
+        learnedOther ? h('p', {}, '🎓 Eingelernt wurde eine andere Reihenfolge – für diese Reihenfolge bitte neu einlernen (oder zurückstellen).') : null);
+    }
     const setOrder = o => { prefs.order = o; commit(); };
     const commit = () => {
       savePrefs(id, prefs);
       if (state !== 'idle' && state !== 'done') pause();
-      seq = makeSequence(song, prefs.order);
+      if (isText) { song = loadModel(entry); nLines = song.lines.length; ref = getRef(id, song); }
+      seq = makeSequence(song, isText ? null : prefs.order);
       disp = startPos = 0; rendered = null; updateUi(); draw();
     };
     draw();
@@ -777,11 +803,11 @@ function Editor(id) {
     kindAbc.classList.toggle('on', !t); kindText.classList.toggle('on', t);
     abcCols.classList.toggle('hidden', t); textCols.classList.toggle('hidden', !t);
     btnProbe.classList.toggle('hidden', t);
-    fileIn.accept = t ? 'image/*,application/pdf,.txt,text/plain' : 'image/*,application/pdf';
-    impTitle.textContent = t ? '📄 Liedtext aus Foto, PDF oder Textdatei' : '📄 Aus Notenblatt erkennen (PDF oder Foto)';
+    fileIn.accept = t ? 'image/*,application/pdf,.txt,text/plain' : 'image/*,application/pdf,.musicxml,.mxl,.xml';
+    impTitle.textContent = t ? '📄 Liedtext aus Foto, PDF oder Textdatei' : '📄 Noten einlesen (MusicXML, PDF oder Foto)';
     impHelp.textContent = t
       ? 'Am einfachsten: Text oben ins Feld einfügen. Textdateien (.txt) werden direkt übernommen. Fotos/PDFs: automatisch mit API-Schlüssel (wenige Cent) oder kostenlos über claude.ai.'
-      : 'Automatisch: braucht einen API-Schlüssel (Einstellungen), wenige Cent pro Lied. Kostenlos: Text kopieren, bei claude.ai zusammen mit dem Notenblatt einfügen und die Antwort ins Notenfeld einfügen.';
+      : 'Am zuverlässigsten: MusicXML-Datei (.musicxml / .mxl) aus MuseScore, Audiveris, PlayScore & Co. wählen – wird sofort und kostenlos übernommen. PDF/Foto: automatisch mit API-Schlüssel (wenige Cent) oder kostenlos über claude.ai.';
     kindHelp.textContent = t
       ? 'Nur Text: Im Lied tippst du zur nächsten Zeile weiter. Oder du lässt SingMit das Lied einmal „einlernen“ (Musiker spielen, du tippst mit) – danach hört es selbst mit.'
       : 'Mit Noten hört SingMit von Anfang an selbst mit und markiert jede Silbe.';
@@ -849,10 +875,11 @@ function Editor(id) {
     if (long.length) tcheck.append(h('div', { class: 'msg info' }, `ℹ️ Zeile ${long.join(', ')} ist sehr lang – am Beamer besser lesbar, wenn du sie teilst.`));
     const oldRef = existing ? store.get('ref.' + existing.id, null) : null;
     if (oldRef && oldRef.lineTimes.length !== song.lines.length) tcheck.append(h('div', { class: 'msg info' }, 'ℹ️ Die Zeilen haben sich geändert – das Eingelernte passt nicht mehr und wird beim Speichern gelöscht. Bitte danach neu einlernen.'));
-    song.blocks.forEach((b, k) => {
-      if (song.blocks.length > 1) tprev.append(h('div', { class: 'v' }, `Teil ${k + 1}`));
-      const end = k + 1 < song.blocks.length ? song.blocks[k + 1].first : song.lines.length;
-      for (let li = b.first; li < end; li++) tprev.append(h('div', {}, groupWords(lineSyllables(song, li, 0)).map(w => w.map(x => x.text).join('')).join(' ')));
+    const parts = song.base.parts;
+    if (song.blocks.length > 1) tcheck.append(h('div', { class: 'msg info' }, '🔁 Ablauf: ' + song.blocks.map(b => b.label).join(' → ') + (parts.some(p => p.refrain) && !song.base.hasRefs ? ' (Refrain wird automatisch wiederholt – änderbar im Lied unter ⚙️)' : '')));
+    parts.forEach(p => {
+      if (parts.length > 1) tprev.append(h('div', { class: 'v' }, p.label));
+      for (const words of p.lines) tprev.append(h('div', {}, words.map(x => x.w).join(' ')));
     });
     return song;
   }
@@ -873,7 +900,7 @@ function Editor(id) {
       if (f.type.startsWith('image/')) thumbs.append(h('img', { src: URL.createObjectURL(f), alt: f.name }));
       else thumbs.append(h('div', { class: 'pdf' }, '📄 ' + f.name));
     }
-    if (kind === 'text' && fileIn.files.length && [...fileIn.files].every(isTxt)) runImport();
+    if (fileIn.files.length && ([...fileIn.files].some(f => isMusicXmlName(f.name)) || (kind === 'text' && [...fileIn.files].every(isTxt)))) runImport();
   }
   const isTxt = f => f.type.startsWith('text/') || /\.txt$/i.test(f.name);
 
@@ -881,6 +908,19 @@ function Editor(id) {
     const files = [...fileIn.files];
     if (!files.length) { fileIn.click(); return; }
     impStatus.innerHTML = '';
+    const mx = files.find(f => isMusicXmlName(f.name));
+    if (mx) {
+      try {
+        const abc = parseMusicXml(await readMusicXmlFile(mx));
+        if (kind !== 'abc') setKind('abc');
+        ta.value = abc;
+        const song = preview();
+        impStatus.append(h('div', { class: 'msg ok' }, `✔ Aus „${mx.name}“ übernommen${song ? ` (${song.lines.length} Zeilen, ${song.verses} Strophe(n))` : ''}. Bitte kurz prüfen – Zeilenumbrüche kann man im Notenfeld anpassen.`));
+      } catch (e) {
+        impStatus.append(h('div', { class: 'msg err' }, '⚠️ ' + (e.message || e)));
+      }
+      return;
+    }
     if (kind === 'text' && files.every(isTxt)) {
       setLyrics((await Promise.all(files.map(f => f.text()))).join('\n\n'));
       impStatus.append(h('div', { class: 'msg ok' }, '✔ Text übernommen. Bitte prüfen und speichern.'));
@@ -927,11 +967,13 @@ function Editor(id) {
       const song = previewText();
       if (!song) { toast('Bitte zuerst den Liedtext eingeben.'); return; }
       if (oldRef && oldRef.lineTimes.length !== song.lines.length) { store.del('ref.' + sid); toast('Zeilen geändert – bitte das Lied neu einlernen.', 4000); }
+      if (existing && existing.type !== 'text') { const pr = prefsOf(sid); pr.order = null; savePrefs(sid, pr); }
       saveSong({ id: sid, icon: icon.value.trim() || '📝', type: 'text', title: titleIn.value.trim() || song.title, text: textTa.value });
     } else {
       const song = preview();
       if (!song) { toast('Bitte zuerst die Fehler in den Noten beheben.'); return; }
       if (oldRef) store.del('ref.' + sid);
+      if (existing && existing.type === 'text') { const pr = prefsOf(sid); pr.order = null; savePrefs(sid, pr); }
       saveSong({ id: sid, icon: icon.value.trim() || '🎵', abc: cleanAbc(ta.value) });
     }
     toast('Gespeichert ✔');

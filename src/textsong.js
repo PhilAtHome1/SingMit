@@ -26,23 +26,51 @@ export function looksLikeChordText(src) {
   return body > 0 && wordy >= body * 0.6 && chords > 0;
 }
 
-// Text -> Lied-Modell (gleiche Form wie bei Noten-Liedern: notes = Wörter, lines = Zeilen)
-// - Leerzeilen (und Kommentarzeilen "% Refrain") trennen Strophen/Abschnitte.
-// - "T: Titel" und andere ABC-Kopfzeilen sind erlaubt; [V:1], | und || werden ignoriert.
-// - Akkorde in Anführungszeichen ("C" "Am") gelten ab dem folgenden Wort; stehen mehrere
-//   hintereinander, werden sie auf die folgenden Wörter verteilt.
-export function parseTextSong(text, fallbackTitle = 'Ohne Titel') {
-  let title = null, keyRoot = 0;
+// Abschnitts-Überschriften: "% Refrain", "Refrain:", "Kehrvers", "Strophe 2", "2." …
+const LABEL_RE = /^\s*(refrain|kehrvers|chorus|ref\.?|strophe\s*\d*|\d+\.?\s*strophe|\d+\.)\s*:?\s*(.*)$/i;
+const isRefrainLabel = l => /^(refrain|kehrvers|chorus|ref)/i.test(l || '');
+function normLabel(l) {
+  l = (l || '').trim().replace(/:$/, '');
+  if (isRefrainLabel(l)) return 'Refrain';
+  const n = /\d+/.exec(l);
+  if (/strophe/i.test(l) || /^\d+\.?$/.test(l)) return n ? `Strophe ${n[0]}` : 'Strophe';
+  return l;
+}
+
+// Text in Abschnitte zerlegen (ohne Reihenfolge/Wiederholungen)
+// -> { title, keyRoot, hasChords, parts: [{ label, refrain, lines: [[{w, chord}]] }], sourceOrder, hasRefs }
+export function parseTextParts(text) {
+  let title = null, keyRoot = 0, cur = null, hasChords = false;
+  const parts = [], sourceOrder = [];
+  let part = null, pendingLabel = null, hasRefs = false;
+  const closePending = () => {
+    // Überschrift ohne eigenen Text ("Refrain" als Verweis) -> vorhandenen Refrain wiederholen
+    if (pendingLabel && isRefrainLabel(pendingLabel)) {
+      const r = parts.findIndex(p => p.refrain);
+      if (r >= 0) { sourceOrder.push(r); hasRefs = true; }
+    }
+    pendingLabel = null;
+  };
   const rawLines = String(text || '').replace(/\r/g, '').split('\n');
-  const notes = [], lines = [], blocks = [];
-  let t = 0, block = -1, prevBlank = true, cur = null, hasChords = false;
-  for (const raw of rawLines) {
-    if (/^\s*%/.test(raw)) { prevBlank = true; continue; }
+  for (let raw of rawLines) {
+    const cm = /^\s*%+\s*(.*)$/.exec(raw);
+    if (cm) { if (cm[1].trim() && LABEL_RE.test(cm[1])) { closePending(); pendingLabel = normLabel(LABEL_RE.exec(cm[1])[1]); } part = null; continue; }
     const hm = HEADER.exec(raw);
     if (hm) {
       if (hm[1] === 'T' && !title) title = hm[2].trim();
       if (hm[1] === 'K') { const c = parseChord(hm[2].trim().split(/\s/)[0]); if (c) keyRoot = c.pcs.includes((c.root + 3) % 12) ? (c.root + 3) % 12 : c.root; }
       continue;
+    }
+    if (!raw.trim()) { part = null; continue; }
+    // Überschrift am Abschnittsanfang (ggf. mit Text dahinter: "Refrain: Ein Stern …", "2. Weißt du …")
+    if (!part) {
+      const lm = LABEL_RE.exec(raw.replace(/\[[A-Za-z]:[^\]]*\]/g, ' ').replace(/^[\s|]+/, ''));
+      if (lm && !/"/.test(lm[1])) {
+        closePending();
+        pendingLabel = normLabel(lm[1]);
+        raw = lm[2];
+        if (!raw.trim()) continue;
+      }
     }
     // Wörter und Akkorde einer Zeile
     const groups = [{ chords: [], words: [] }];
@@ -64,20 +92,65 @@ export function parseTextSong(text, fallbackTitle = 'Ohne Titel') {
         words.push({ w, chord: cur });
       });
     }
-    if (!words.length) { if (!raw.trim()) prevBlank = true; continue; }
-    if (prevBlank) { block++; blocks.push({ first: lines.length }); prevBlank = false; }
-    const L = { index: lines.length, start: t, first: notes.length, block };
-    for (const { w, chord } of words) {
-      const d = syllableCount(w);
-      notes.push({ t, d, midi: null, rest: false, chord, line: L.index, lyric: [{ text: w, hyphen: false }] });
-      t += d;
+    if (!words.length) continue;
+    if (!part) {
+      part = { label: pendingLabel, refrain: isRefrainLabel(pendingLabel), lines: [] };
+      pendingLabel = null;
+      parts.push(part);
+      sourceOrder.push(parts.length - 1);
     }
-    t += 1; // kleine Atempause am Zeilenende
-    L.end = t; L.last = notes.length - 1;
-    lines.push(L);
+    part.lines.push(words);
   }
-  if (!lines.length) throw new Error('Kein Text gefunden');
-  const song = { title: title || fallbackTitle, textOnly: true, hasChords, bpm: 120, beatsPerBar: 4, notes, lines, verses: 1, total: t, keyRoot, blocks };
+  closePending();
+  if (!parts.length) throw new Error('Kein Text gefunden');
+  // fehlende Namen ergänzen
+  const withRefrain = parts.some(p => p.refrain);
+  let sn = 0;
+  for (const p of parts) if (!p.refrain) { sn++; if (!p.label) p.label = withRefrain ? `Strophe ${sn}` : `Teil ${sn}`; }
+  return { title, keyRoot, hasChords, parts, sourceOrder, hasRefs };
+}
+
+// Standard-Ablauf: wie im Text (mit Verweisen) – oder Refrain nach jeder Strophe
+export function defaultOrder(base) {
+  if (base.hasRefs) return base.sourceOrder.slice();
+  const r = base.parts.findIndex(p => p.refrain);
+  if (r < 0 || base.parts.length < 2) return base.parts.map((_, i) => i);
+  const others = base.parts.map((_, i) => i).filter(i => !base.parts[i].refrain);
+  const out = [];
+  if (r < others[0]) out.push(r);
+  for (const v of others) out.push(v, r);
+  return out;
+}
+export const partShort = p => p.refrain ? 'R' : (/\d+/.exec(p.label) || [p.label.slice(0, 3)])[0];
+
+// Text -> Lied-Modell (gleiche Form wie bei Noten-Liedern: notes = Wörter, lines = Zeilen)
+// - Leerzeilen trennen Abschnitte; "% Refrain" / "Refrain:" / "Strophe 2" benennen sie.
+// - Ein Refrain wird automatisch nach jeder Strophe wiederholt (order = eigene Reihenfolge der Abschnitte).
+// - "T: Titel" und andere ABC-Kopfzeilen sind erlaubt; [V:1], | und || werden ignoriert.
+// - Akkorde in Anführungszeichen ("C" "Am") gelten ab dem folgenden Wort; stehen mehrere
+//   hintereinander, werden sie auf die folgenden Wörter verteilt.
+export function parseTextSong(text, fallbackTitle = 'Ohne Titel', order = null) {
+  const base = parseTextParts(text);
+  let ord = (order || []).filter(i => Number.isInteger(i) && i >= 0 && i < base.parts.length);
+  if (!ord.length) ord = defaultOrder(base);
+  const notes = [], lines = [], blocks = [];
+  let t = 0;
+  ord.forEach((pi, k) => {
+    const p = base.parts[pi];
+    blocks.push({ first: lines.length, part: pi, label: p.label, refrain: p.refrain, short: partShort(p) });
+    for (const words of p.lines) {
+      const L = { index: lines.length, start: t, first: notes.length, block: k };
+      for (const { w, chord } of words) {
+        const d = syllableCount(w);
+        notes.push({ t, d, midi: null, rest: false, chord, line: L.index, lyric: [{ text: w, hyphen: false }] });
+        t += d;
+      }
+      t += 1; // kleine Atempause am Zeilenende
+      L.end = t; L.last = notes.length - 1;
+      lines.push(L);
+    }
+  });
+  const song = { title: base.title || fallbackTitle, textOnly: true, hasChords: base.hasChords, bpm: 120, beatsPerBar: 4, notes, lines, verses: 1, total: t, keyRoot: base.keyRoot, blocks, order: ord, base };
   song.profile = songProfile(song);
   return song;
 }

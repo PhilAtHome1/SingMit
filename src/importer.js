@@ -20,10 +20,10 @@ export const LYRICS_PROMPT = `Du bekommst ein Foto oder PDF mit dem Text eines K
 Regeln:
 - Erste Zeile: T: Titel des Liedes
 - Danach der Text genau in der Reihenfolge, in der gesungen wird. Eine Zeile = eine Karaoke-Zeile: kurze Zeilen (höchstens etwa 8 Wörter), an Vers- oder Sinngrenzen umbrechen.
-- Zwischen Strophen und Refrain eine Leerzeile.
-- Wiederholungen (Refrain, Wiederholungszeichen, „2x“) ausschreiben, so oft wie gesungen wird. Wenn unklar: Refrain nach jeder Strophe.
+- Vor jedem Abschnitt eine eigene Zeile „% Refrain“ bzw. „% Strophe 1“, „% Strophe 2“ … (bei Liedern ohne Refrain reicht eine Leerzeile zwischen den Strophen).
+- Den Refrain nur einmal ausschreiben – die App wiederholt ihn automatisch nach jeder Strophe. Andere Wiederholungen (Wiederholungszeichen, „2x“) ausschreiben, so oft wie gesungen wird.
 - Steht der Text in Silben getrennt unter Noten, die Silben wieder zu ganzen Wörtern zusammensetzen.
-- Keine Strophennummern, keine Akkorde, keine Hinweise wie „Refrain:“.
+- Keine Strophennummern im Text selbst, keine Akkorde.
 - Normale Rechtschreibung mit Satzzeichen.
 
 Antworte nur mit dem Liedtext in einem Codeblock (\`\`\` ... \`\`\`).`;
